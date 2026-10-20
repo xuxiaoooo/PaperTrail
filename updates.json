@@ -1,9 +1,9 @@
 {
   "format": "papertrail-updates-v1",
-  "version": "1.2.1",
-  "notes": "PaperTrail 1.2.1：所有投稿平台统一使用系统 Google Chrome，修复 ScholarOne 读取组件错误，不再下载 Firefox 或 Chromium。",
+  "version": "1.2.2",
+  "notes": "PaperTrail 1.2.2：按账号打开投稿网站，自动使用已保存的密码登录，并保留 Chrome 窗口供继续操作。",
   "downloads": {
-    "macos-arm64": "https://github.com/xuxiaoooo/PaperTrail/releases/download/v1.2.1/PaperTrail-1.2.1-Mac.dmg",
-    "windows-x64": "https://github.com/xuxiaoooo/PaperTrail/releases/download/v1.2.1/PaperTrail-1.2.1-Windows.exe"
+    "macos-arm64": "https://github.com/xuxiaoooo/PaperTrail/releases/download/v1.2.2/PaperTrail-1.2.2-Mac.dmg",
+    "windows-x64": "https://github.com/xuxiaoooo/PaperTrail/releases/download/v1.2.2/PaperTrail-1.2.2-Windows.exe"
   }
 }
