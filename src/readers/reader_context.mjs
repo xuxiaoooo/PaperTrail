@@ -11,6 +11,7 @@ export async function openReaderContext(input,options) {
   const type=module.chromium;
   const cookies=await readerCookies(input);
   const context=await type.launchPersistentContext(input.profile_dir,chromeLaunchOptions(options));
+  if(input.open_site) context.once('close',()=>process.stdin.destroy());
   if(input.reset_session) {
     await context.clearCookies();
     await context.addInitScript(()=>{sessionStorage.clear();localStorage.clear();});

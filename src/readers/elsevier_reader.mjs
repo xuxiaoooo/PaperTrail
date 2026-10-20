@@ -13,6 +13,10 @@ const input = JSON.parse(requestText);
 requestText = '';
 const wanted = row => input.tracked.some(paper => matchesTracked(paper,row));
 let context, page, stage = 'browser';
+for(const signal of ['SIGTERM','SIGINT']) process.on(signal,async()=>{
+  if(context) await context.close().catch(()=>{});
+  process.exit(0);
+});
 
 try {
   if (!isEditorialManagerUrl(input.login_url) || input.login_method !== 'elsevier') throw new Error('unsupported_journal');
@@ -91,7 +95,7 @@ try {
       await content().getByRole('heading',{name:'Author Main Menu',exact:true}).first().waitFor({state:'visible'});
     }
   }
-  process.stdout.write(JSON.stringify({ok:true,rows:[...collected.values()]}));
+  process.stdout.write(JSON.stringify({ok:true,rows:[...collected.values()]})+'\n');
 } catch(error) {
   let code = stage === 'browser' ? 'browser_unavailable' : ['login','elsevier'].includes(stage) ? 'sso_login_required' : 'read_incomplete';
   if(['unsupported_journal','unrecognized_table','sso_login_required','elsevier_login_incomplete','elsevier_action_required','elsevier_credentials_rejected','elsevier_login_unavailable'].includes(error.message)) code = error.message;
@@ -114,9 +118,12 @@ try {
     if(/请稍候|Just a moment/i.test(diagnostic.title)) code = 'verification_required';
     await writeFile(input.profile_dir+'/last-read-error.json',JSON.stringify(diagnostic),{mode:0o600}).catch(()=>{});
   }
-  process.stdout.write(JSON.stringify({ok:false,code}));
+  process.stdout.write(JSON.stringify({ok:false,code})+'\n');
   process.exitCode = 1;
 } finally {
   input.password = '';
-  if(context) await context.close().catch(()=>{});
+  if(context && input.open_site) {
+    if(context.pages().some(candidate=>!candidate.isClosed()))
+      await new Promise(resolve=>context.once('close',resolve));
+  } else if(context) await context.close().catch(()=>{});
 }

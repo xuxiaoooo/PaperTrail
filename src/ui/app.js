@@ -10,7 +10,6 @@ const journalFor = account => live.journals.find(j => j.id === account?.journal_
 const paperFor = id => live.manuscripts.find(p => p.id === id);
 const statusText = paper => paper.raw_status || paper.status_label || labels[paper.status] || paper.status;
 const dateText = value => value ? new Date(value).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}) : '尚无变化';
-const safeUrl = value => {try {const url=new URL(value);return url.protocol==='https:'?esc(url.href):'#';}catch{return '#';}};
 const changesFor = id => live.events.filter(e => e.manuscript_id===id && e.old_status!==null).sort((a,b)=>b.happened_at.localeCompare(a.happened_at));
 const icons={refresh:'<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 7a7 7 0 0 1 11.7-1L20 9M4 15l2.2 3A7 7 0 0 0 18 17"/>',plus:'<path d="M12 5v14M5 12h14"/>',settings:'<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>'};
 const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
@@ -48,10 +47,11 @@ function accountsView(){
   return `<header class="page-head"><div><h1>期刊账号</h1><p>每个账号单独登录和保存会话</p></div><button class="button primary" data-action="add-account">添加期刊账号</button></header>
     <div class="account-grid">${live.journals.map(journal=>{
       const accounts=live.accounts.filter(a=>a.journal_id===journal.id);
-      return `<section class="panel account-card"><div class="account-head"><div><h2>${esc(journal.name)}</h2><p>${esc(journal.platform)} · <a href="${safeUrl(journal.login_url)}" target="_blank" rel="noopener noreferrer">打开投稿网站</a></p></div>
+      return `<section class="panel account-card"><div class="account-head"><div><h2>${esc(journal.name)}</h2><p>${esc(journal.platform)}</p></div>
       <button class="button subtle" data-action="edit-journal" data-id="${esc(journal.id)}" aria-label="编辑期刊">编辑</button></div>
       ${accounts.map(a=>`<div class="account-line"><div><strong>${esc(a.label||a.username)}</strong><small>${esc(a.username)} · ${a.has_password?'密码已保存':'未保存密码'}${a.last_authenticated_at?' · 最近验证 '+esc(dateText(a.last_authenticated_at)):''}${a.last_checked_at?' · 最近读取 '+esc(dateText(a.last_checked_at)):''}</small>
       ${a.sync_error?`<p class="error">${esc(a.sync_error)}</p>`:''}</div><div class="account-actions">
+      <button class="button secondary" data-action="open-site" data-id="${esc(a.id)}" ${busy?'disabled':''}>打开投稿网站</button>
       <button class="button subtle" data-action="verify" data-id="${esc(a.id)}" ${busy?'disabled':''}>${verifying===a.id?'正在验证…':'打开验证窗口'}</button>
       <button class="button subtle" data-action="edit-account" data-id="${esc(a.id)}">管理</button></div></div>`).join('')}
       <button class="button secondary full" data-action="add-account" data-id="${esc(journal.id)}">添加该期刊账号</button></section>`;
@@ -169,6 +169,15 @@ async function verifyAccount(id){
   }catch(error){await load();render();toast(error.message);}
   finally{busy=false;verifying='';render();}
 }
+async function openAccountSite(id){
+  if(busy)return;
+  busy=true;render();toast('正在使用此账号打开投稿网站…');
+  try{
+    const result=await api('/api/accounts/open',{account_id:id});
+    await load();render();toast(result.message);
+  }catch(error){await load();render();toast(error.message);}
+  finally{busy=false;render();}
+}
 document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-action]');if(!button)return;
   const {action,id}=button.dataset;
@@ -193,6 +202,7 @@ document.addEventListener('click',async event=>{
     else if(action==='close')$('#modal').close();
     else if(action.startsWith('delete-'))confirmDelete(action.slice(7),id);
     else if(action==='verify')await verifyAccount(id);
+    else if(action==='open-site')await openAccountSite(id);
     else if(['backup','restore','open-data','updates'].includes(action)&&window.papertrail){
       const name={backup:'backup',restore:'restore','open-data':'openDataFolder',updates:'checkUpdates'}[action];
       const result=await window.papertrail[name]();if(result?.error)throw new Error(result.error);

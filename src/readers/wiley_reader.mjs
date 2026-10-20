@@ -67,6 +67,10 @@ async function read(input) {
     input.password = '';
     if (!await cards.count() && !await page.getByText(/you have no submissions|no submissions found|no manuscripts found/i).first().isVisible().catch(() => false))
       throw new Error('login_incomplete');
+    if (input.connect_only) {
+      process.stdout.write(JSON.stringify({ok:true,rows:[]}) + '\n');
+      return;
+    }
     stage = 'read';
     const collected = new Map();
     for (let current = 1; current <= 100; current++) {

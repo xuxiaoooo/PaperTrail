@@ -26,7 +26,7 @@ async function main(){
  const downloads=Object.fromEntries(artifacts.map(item=>
   [item.target,`https://github.com/xuxiaoooo/PaperTrail/releases/download/v${require('../package.json').version}/${path.basename(item.file)}`]));
  fs.writeFileSync(path.join(release,'updates.json'),JSON.stringify({format:'papertrail-updates-v1',version,
-  notes:'PaperTrail 1.2.1：统一使用系统 Google Chrome，修复 ScholarOne 无法打开，并取消浏览器组件下载。',downloads},null,2)+'\n');
+  notes:'PaperTrail 1.2.2：按账号打开投稿网站，使用系统保存的密码登录并保留 Chrome 窗口。',downloads},null,2)+'\n');
  console.log(JSON.stringify(artifacts,null,2));
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

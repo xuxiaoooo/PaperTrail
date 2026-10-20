@@ -19,7 +19,7 @@ import credential_store
 from platform_runtime import user_data_dir, private_mode, ui_dir
 from profile import Profile
 import backup
-from browser_runtime import close_browsers, close_profile
+from browser_runtime import close_browsers, close_sites, close_account_sites, close_profile
 from refresh_schedule import RefreshSchedule
 from time import monotonic
 from datetime import date, datetime
@@ -201,7 +201,7 @@ def state():
                 a['sync_error'] for a in result['accounts'] if a['id'] in used_accounts):
             complete_through = min(p['last_success'] for p in papers)
             result['last_checked_at'] = max(result['last_checked_at'] or '', complete_through)
-    result.update(token=TOKEN, keychain_ready=credential_store.ready(), version=os.environ.get('PAPERTRAIL_VERSION','1.2.1'), profile=PROFILE.state(),
+    result.update(token=TOKEN, keychain_ready=credential_store.ready(), version=os.environ.get('PAPERTRAIL_VERSION','1.2.2'), profile=PROFILE.state(),
                   auto_refresh=SCHEDULE.state(), sync_in_progress=SYNC_LOCK.locked())
     return result
 
@@ -291,6 +291,8 @@ def account_save(body, account_id=None):
             con.execute('''INSERT INTO accounts(id,journal_id,username,label,has_password,created_at,login_method)
                            VALUES (?,?,?,?,?,?,?)''',
                         (identifier, journal_id, username, label, int(stored), now(), login_method))
+    if account_id and (changed_identity or stored):
+        close_account_sites(identifier)
     return {'ok': True, 'id': identifier, 'message': '账号已保存' + ('，密码已由系统保护保存' if stored else '')}
 
 
@@ -314,6 +316,8 @@ def journal_save(body, journal_id):
                         (name,abbreviation,login_url,platform,journal_id))
             if login_url != old['login_url']:
                 con.execute("UPDATE account_sync SET error='',last_success_at=NULL WHERE account_id IN (SELECT id FROM accounts WHERE journal_id=?)", (journal_id,))
+                for account in con.execute('SELECT id FROM accounts WHERE journal_id=?', (journal_id,)):
+                    close_account_sites(account['id'])
     finally:
         close_browsers()
         SYNC_LOCK.release()
@@ -338,7 +342,7 @@ def delete_records(kind, identifier):
                 profiles = DATA / 'browser-profiles'
                 if profiles.is_dir():
                     pattern = re.compile(re.escape(account_id) +
-                                         r'(?:-(?:firefox|chrome)|-(?:orcid|elsevier)-(?:firefox|chrome)(?:-[A-Za-z0-9-]+)?)?')
+                                         r'(?:-site|-(?:firefox|chrome)(?:-site)?|-(?:orcid|elsevier)-(?:firefox|chrome)(?:-[A-Za-z0-9-]+)?)?')
                     for profile in profiles.iterdir():
                         if pattern.fullmatch(profile.name):
                             close_profile(profile)
@@ -365,7 +369,8 @@ def delete_records(kind, identifier):
 def connect_account(body):
     """Check the selected login; a visible window handles website verification."""
     identifier = text_field(body, 'account_id', True)
-    interactive = body.get('interactive') is True
+    open_site = body.get('open_site') is True
+    interactive = open_site or body.get('interactive') is True
     if not SYNC_LOCK.acquire(blocking=False):
         raise ValueError('已有读取或登录正在进行，请稍候')
     try:
@@ -375,8 +380,8 @@ def connect_account(body):
                 raise ValueError('请选择有效的投稿账号')
             journal = con.execute('SELECT * FROM journals WHERE id=?', (account['journal_id'],)).fetchone()
         try:
-            portal_sync.read_account(dict(account), dict(journal), [], DATA,
-                                     interactive=interactive, connect_only=True)
+            outcome = portal_sync.read_account(dict(account), dict(journal), [], DATA,
+                interactive=interactive, connect_only=True, **({'open_site':True} if open_site else {}))
         except portal_sync.PortalError as exc:
             with connect() as con:
                 con.execute('''INSERT INTO account_sync(account_id,last_attempt_at,error) VALUES(?,?,?)
@@ -387,6 +392,9 @@ def connect_account(body):
             con.execute('UPDATE accounts SET last_authenticated_at=? WHERE id=?', (now(),identifier))
             con.execute("UPDATE account_sync SET error='' WHERE account_id=?", (identifier,))
         provider = 'Elsevier' if account['login_method']=='elsevier' else 'ORCID' if account['login_method']=='orcid' else journal['platform']
+        if open_site:
+            return {'ok':True, 'message':('投稿网站窗口已打开' if outcome.get('already_open') else
+                provider+' 已登录，投稿网站窗口会保持打开')}
         return {'ok':True, 'message':provider+' 已连接，可以添加论文并后台读取状态'}
     finally:
         close_browsers()
@@ -749,6 +757,8 @@ class Handler(SimpleHTTPRequestHandler):
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
             elif path == '/api/accounts/connect':
                 result = connect_account(body)
+            elif path == '/api/accounts/open':
+                result = connect_account({**body, 'open_site': True})
             elif path == '/api/accounts':
                 result = account_save(body)
             elif re.fullmatch(r'/api/(accounts|journals)/[^/]+/delete', path):
@@ -798,6 +808,7 @@ def main():
     finally:
         SCHEDULE.stop.set()
         close_browsers()
+        close_sites()
         server.server_close()
 
 

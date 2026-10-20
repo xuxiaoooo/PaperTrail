@@ -290,6 +290,31 @@ class RecordsTest(unittest.TestCase):
             self.app.connect_account({'account_id':account})
             self.assertFalse(reader.call_args.kwargs['interactive'])
 
+    def test_open_site_uses_selected_account_and_keeps_a_separate_chrome_profile(self):
+        from types import SimpleNamespace
+        with patch.object(self.app,'save_password',return_value=True):
+            identifier=self.app.account_save(dict(username='author@example.test',password='synthetic-secret',
+                journal_id='scis',login_method='password'))['id']
+        module=self.app.portal_sync.browser_module()
+        module.parent.mkdir(parents=True,exist_ok=True)
+        module.touch()
+        captured={}
+        def opening(_node,_reader,payload):
+            captured.update(payload)
+            return SimpleNamespace(stdout='{"ok":true,"rows":[]}')
+        with patch.object(self.app.portal_sync.credential_store,'get',return_value='synthetic-secret'), \
+                patch.object(self.app.portal_sync,'open_site_with_browser',side_effect=opening):
+            result=self.app.connect_account({'account_id':identifier,'open_site':True})
+        self.assertIn('窗口会保持打开',result['message'])
+        payload=captured
+        self.assertEqual(payload['username'],'author@example.test')
+        self.assertEqual(payload['password'],'synthetic-secret')
+        self.assertTrue(payload['interactive'])
+        self.assertTrue(payload['connect_only'])
+        self.assertTrue(payload['profile_dir'].endswith(identifier+'-chrome-site'))
+        self.assertTrue(payload['legacy_session_dir'].endswith(identifier+'-chrome'))
+        self.assertTrue(self.app.state()['accounts'][0]['last_authenticated_at'])
+
     def test_em_successful_verification_clears_previous_login_error_without_papers(self):
         account = self.app.account_save(dict(username='fixture-em-author',
             journal_name='Fixture EM Journal', login_method='password', platform='自动识别',
@@ -858,15 +883,17 @@ class RecordsTest(unittest.TestCase):
             con.execute('INSERT INTO account_sync(account_id) VALUES(?)', (selected,))
             con.execute('UPDATE accounts SET has_password=1 WHERE id=?', (selected,))
         profiles = self.app.DATA / 'browser-profiles'
-        names = [selected, selected+'-firefox', selected+'-chrome',
-                 selected+'-orcid-firefox-generation', selected+'-orcid-chrome-generation',
-                 selected+'-elsevier-firefox', selected+'-elsevier-chrome', other, selected+'-unrelated']
+        names = [selected, selected+'-site', selected+'-firefox', selected+'-chrome',
+                 selected+'-chrome-site', selected+'-orcid-firefox-generation',
+                 selected+'-orcid-chrome-generation', selected+'-orcid-chrome-generation-site',
+                 selected+'-elsevier-firefox', selected+'-elsevier-chrome',
+                 selected+'-elsevier-chrome-site', other, selected+'-unrelated']
         for name in names:
             (profiles/name).mkdir(parents=True)
         with patch.object(self.app.credential_store, 'delete') as credentials, patch.object(self.app, 'close_profile') as close:
             self.app.delete_records('account', selected)
             credentials.assert_called_once_with(selected)
-            self.assertEqual(close.call_count, 7)
+            self.assertEqual(close.call_count, 11)
         data = self.app.state()
         self.assertEqual([a['id'] for a in data['accounts']], [other])
         self.assertEqual([p['id'] for p in data['manuscripts']], [kept])

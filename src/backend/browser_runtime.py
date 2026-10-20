@@ -8,6 +8,8 @@ import subprocess
 import threading
 
 _workers = {}
+_site_sessions = {}
+_site_outcomes = {}
 _lock = threading.Lock()
 
 
@@ -100,9 +102,83 @@ def read_with_browser(node, reader, payload, timeout):
 def close_profile(profile_dir):
     with _lock:
         worker = _workers.pop(str(profile_dir), None)
+        site = _site_sessions.pop(str(profile_dir), None)
+        _site_outcomes.pop(str(profile_dir), None)
     if worker:
         with worker.lock:
             worker.close()
+    if site:
+        _stop_site(site)
+
+
+def _stop_site(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    for stream in (process.stdin, process.stdout):
+        if stream and not stream.closed:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+
+def open_site_with_browser(node, reader, payload, timeout=360):
+    """Log in inside an account-specific Chrome window and leave it open."""
+    key = str(payload['profile_dir'])
+    with _lock:
+        current = _site_sessions.get(key)
+        if current and current.poll() is None:
+            previous = json.loads(_site_outcomes.get(key, '{"ok":false,"code":"login_incomplete"}'))
+            previous['already_open'] = True
+            return subprocess.CompletedProcess([node, str(reader)], 0,
+                stdout=json.dumps(previous), stderr='')
+        if current:
+            _site_sessions.pop(key)
+            _site_outcomes.pop(key, None)
+            _stop_site(current)
+        process = subprocess.Popen([node, str(reader)], stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', **process_options())
+        _site_sessions[key] = process
+
+    output = queue.Queue(maxsize=1)
+    reader_thread = threading.Thread(target=lambda: output.put(process.stdout.readline()), daemon=True)
+    reader_thread.start()
+
+    def reap():
+        process.wait()
+        reader_thread.join()
+        with _lock:
+            if _site_sessions.get(key) is process:
+                _site_sessions.pop(key)
+                _site_outcomes.pop(key, None)
+        if process.stdout and not process.stdout.closed:
+            process.stdout.close()
+
+    threading.Thread(target=reap, daemon=True).start()
+    try:
+        request = dict(payload, keep_browser=True, open_site=True)
+        process.stdin.write(json.dumps(request) + '\n')
+        process.stdin.flush()
+        if payload['login_method'] in ('orcid', 'elsevier'):
+            process.stdin.close()  # These readers consume stdin through EOF.
+        line = output.get(timeout=timeout)
+        if not line:
+            raise RuntimeError('投稿网站窗口未能完成登录，请重试')
+        with _lock:
+            if _site_sessions.get(key) is process:
+                _site_outcomes[key] = line
+        return subprocess.CompletedProcess([node, str(reader)], 0, stdout=line, stderr='')
+    except (OSError, queue.Empty):
+        close_profile(key)
+        raise RuntimeError('投稿网站窗口未能启动，请重试') from None
+    except RuntimeError:
+        close_profile(key)
+        raise
 
 
 def close_browsers():
@@ -118,4 +194,21 @@ def close_browsers():
             worker.close()
 
 
+def close_sites():
+    with _lock:
+        sites = list(_site_sessions.values())
+        _site_sessions.clear()
+        _site_outcomes.clear()
+    for process in sites:
+        _stop_site(process)
+
+
+def close_account_sites(account_id):
+    with _lock:
+        profiles = [key for key in _site_sessions if Path(key).name.startswith(account_id + '-')]
+    for profile in profiles:
+        close_profile(profile)
+
+
 atexit.register(close_browsers)
+atexit.register(close_sites)

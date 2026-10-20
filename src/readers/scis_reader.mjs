@@ -60,6 +60,10 @@ try {
   stage = 'author';
   await authorLink().first().click();
   await page.locator('#authorDashboardQueue').waitFor({state: 'visible'});
+  if(input.connect_only) {
+    process.stdout.write(JSON.stringify({ok:true,rows:[]})+'\n');
+    return;
+  }
   const collected = new Map();
   const queues = ['Submitted Manuscripts', 'Manuscripts with Decisions', 'Manuscripts I Have Co-Authored'];
   for (const queue of queues) {

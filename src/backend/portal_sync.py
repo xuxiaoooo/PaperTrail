@@ -4,7 +4,7 @@ import credential_store
 from platform_runtime import node_path, browser_module, reader_path as runtime_reader_path, process_options
 import re
 import subprocess
-from browser_runtime import read_with_browser, close_profile
+from browser_runtime import read_with_browser, open_site_with_browser, close_profile
 from urllib.parse import urlsplit
 
 class PortalError(Exception):
@@ -64,7 +64,10 @@ def supported(login_url, login_method='password', platform=''):
                                            or is_ieee_portal(login_url) or is_mdpi_susy(login_url))
 
 
-def read_account(account, journal, tracked, data_dir, interactive=False, connect_only=False):
+def read_account(account, journal, tracked, data_dir, interactive=False, connect_only=False, open_site=False):
+    if open_site:
+        interactive = True
+        connect_only = True
     login_method = account.get('login_method', 'password')
     if not supported(journal['login_url'], login_method, journal.get('platform', '')):
         raise PortalError('这个期刊的自动读取尚未接入')
@@ -100,14 +103,18 @@ def read_account(account, journal, tracked, data_dir, interactive=False, connect
     elif scholarone:
         profile_name += '-chrome'
         legacy_profile_name = account['id'] + '-firefox'
+    primary_profile_name = profile_name
+    if open_site:
+        profile_name += '-site'
+    session_source = primary_profile_name if open_site else legacy_profile_name
     payload = {
         'login_url': journal['login_url'], 'username': account['username'],
         'password': password, 'journal_name': journal['name'], 'tracked': [
             {'number':p['number'], 'title_en':p['title_en']} for p in tracked],
         'browser_module': str(module),
         'profile_dir': str(data_dir / 'browser-profiles' / profile_name),
-        'legacy_session_dir': str(data_dir / 'browser-profiles' / legacy_profile_name)
-        if legacy_profile_name else '',
+        'legacy_session_dir': str(data_dir / 'browser-profiles' / session_source)
+        if session_source else '',
         'interactive': interactive, 'connect_only': connect_only, 'login_method': login_method,
     }
     password = ''
@@ -116,7 +123,9 @@ def read_account(account, journal, tracked, data_dir, interactive=False, connect
                   else 'cep_reader.mjs' if orcid else 'editorial_manager_reader.mjs'
                   if is_editorial_manager(journal['login_url']) else 'scis_reader.mjs')
         reader_path = runtime_reader_path(reader)
-        if not interactive and not sso:
+        if open_site:
+            result = open_site_with_browser(node, reader_path, payload)
+        elif not interactive and not sso:
             result = read_with_browser(node, reader_path, payload, 180)
         else:
             close_profile(payload['profile_dir'])
@@ -156,7 +165,7 @@ def read_account(account, journal, tracked, data_dir, interactive=False, connect
             'unsupported_journal':'这个期刊的自动读取尚未接入'
         }
         raise PortalError(messages.get(outcome.get('code'), '期刊页面读取未完成'))
-    return outcome['rows']
+    return outcome if open_site else outcome['rows']
 
 
 def is_reject_resubmit(raw):
