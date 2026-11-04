@@ -1,7 +1,6 @@
 const path = require('node:path');
 const root=path.resolve(__dirname,'../..');
-const windows=process.argv.includes('--win');
-const target=windows?'windows-x64':'macos-arm64';
+const target='macos-arm64';
 const version=require('../../package.json').version.replace(/\.0$/,'');
 const brand=require('../../src/desktop/brand.cjs');
 const runtime=path.join(root,'build/runtime',target);
@@ -32,11 +31,5 @@ module.exports={
     notarize:!!process.env.APPLE_API_KEY},
   dmg:{title:brand.name,window:{width:540,height:360},contents:[
     {x:150,y:170,type:'file'},{x:390,y:170,type:'link',path:'/Applications'}]},
-  win:{target:[{target:'nsis',arch:['x64']}],icon:'assets/icon.ico',
-    signAndEditExecutable:true,signExecutable:!!process.env.CSC_LINK},
-  nsis:{oneClick:false,perMachine:false,allowToChangeInstallationDirectory:true,
-    include:'build/config/installer.nsh',
-    createDesktopShortcut:true,createStartMenuShortcut:true,shortcutName:brand.name,
-    deleteAppDataOnUninstall:false,artifactName:`${brand.englishName}-${version}-Windows.exe`},
   publish:null
 };

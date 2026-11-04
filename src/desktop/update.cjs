@@ -28,7 +28,7 @@ function githubReleaseFor(release,platform,installed){
     throw new Error('GitHub 发布版本无效');
   const version=release.tag_name.slice(1);
   const newer=compareVersions(version,installed)>0;
-  const suffix=platform==='macos-arm64'?'-Mac.dmg':platform==='windows-x64'?'-Windows.exe':null;
+  const suffix=platform==='macos-arm64'?'-Mac.dmg':null;
   if(!suffix)throw new Error('当前平台暂无安装包');
   if(!newer)return {newer,version};
   const asset=release.assets?.find(item=>item.name===`PaperTrail-${displayVersion(version)}${suffix}`);

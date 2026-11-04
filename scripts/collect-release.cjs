@@ -1,8 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const root=path.resolve(__dirname,'..'),version=require('../package.json').version.replace(/\.0$/,'');
 const brand=require('../src/desktop/brand.cjs');
-const outputs=[['macos-arm64',`${brand.englishName}-${version}-Mac.dmg`],
- ['windows-x64',`${brand.englishName}-${version}-Windows.exe`]];
+const outputs=[['macos-arm64',`${brand.englishName}-${version}-Mac.dmg`]];
 async function main(){
  const artifacts=[],checksums=[];
  for(const [buildTarget,file] of outputs){

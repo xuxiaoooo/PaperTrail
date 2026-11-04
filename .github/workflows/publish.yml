@@ -37,16 +37,12 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           mac=$(find artifacts -type f -name "PaperTrail-$version-Mac.dmg" -print -quit)
-          windows=$(find artifacts -type f -name "PaperTrail-$version-Windows.exe" -print -quit)
           test -n "$mac"
-          test -n "$windows"
           test "$(find artifacts -type f -name "PaperTrail-$version-Mac.dmg" | wc -l)" -eq 1
-          test "$(find artifacts -type f -name "PaperTrail-$version-Windows.exe" | wc -l)" -eq 1
-          mkdir -p build/work/macos-arm64 build/work/windows-x64
+          mkdir -p build/work/macos-arm64
           cp "$mac" "build/work/macos-arm64/PaperTrail-$version-Mac.dmg"
-          cp "$windows" "build/work/windows-x64/PaperTrail-$version-Windows.exe"
           node scripts/collect-release.cjs
-          test "$(node -p "require('./release/release-manifest.json').artifacts.length")" -eq 2
+          test "$(node -p "require('./release/release-manifest.json').artifacts.length")" -eq 1
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Publish GitHub Release
         env:
@@ -59,6 +55,6 @@ jobs:
           - 手动浏览使用独立账号会话，后台刷新不会切换正在操作的网页；关闭窗口或退出应用后释放浏览器进程。
           - 验证码、双重验证及网站要求的其他人工步骤仍需在窗口中完成。
 
-          安装前需已有 Google Chrome。Mac 支持 Apple Silicon、macOS 14 及更新版本；Windows 提供 x64 安装包。Mac 包未经过 Apple 公证。安装不会清除本地稿件、变化日志或设置。可使用随附的 SHA256SUMS.txt 核对文件。
+          安装前需已有 Google Chrome。Mac 支持 Apple Silicon、macOS 14 及更新版本。Mac 包未经过 Apple 公证。安装不会清除本地稿件、变化日志或设置。可使用随附的 SHA256SUMS.txt 核对文件。
           NOTES
-          gh release create "v$VERSION" "release/macos-arm64/PaperTrail-$VERSION-Mac.dmg" "release/windows-x64/PaperTrail-$VERSION-Windows.exe" release/SHA256SUMS.txt release/release-manifest.json --target "$BUILD_SHA" --title "PaperTrail $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
+          gh release create "v$VERSION" "release/macos-arm64/PaperTrail-$VERSION-Mac.dmg" release/SHA256SUMS.txt release/release-manifest.json --target "$BUILD_SHA" --title "PaperTrail $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest

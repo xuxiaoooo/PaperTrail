@@ -2,8 +2,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const root=path.resolve(__dirname,'..');
 const brand=require('../src/desktop/brand.cjs');
 const targets={
- 'macos-arm64':path.join(root,'build/work/macos-arm64/mac-arm64',brand.englishName+'.app/Contents/Resources'),
- 'windows-x64':path.join(root,'build/work/windows-x64/win-unpacked/resources')
+ 'macos-arm64':path.join(root,'build/work/macos-arm64/mac-arm64',brand.englishName+'.app/Contents/Resources')
 };
 function walk(dir){return fs.readdirSync(dir,{withFileTypes:true}).flatMap(entry=>{
  const file=path.join(dir,entry.name);return entry.isDirectory()?walk(file):[file];
@@ -25,12 +24,6 @@ for(const [target,resources] of Object.entries(targets)){
  assert.ok(!relative.some(file=>/runtime[/\\]browsers[/\\]/.test(file)),'No browser executable should be bundled');
  const manifest=JSON.parse(fs.readFileSync(path.join(resources,'runtime/runtime-manifest.json')));
  assert.equal(manifest.target,target);
- if(target.startsWith('windows-x64')){
-  for(const executable of [path.join(resources,'runtime/python/python.exe'),path.join(resources,'../'+brand.englishName+'.exe')]){
-   const fd=fs.openSync(executable,'r'),header=Buffer.alloc(4096);fs.readSync(fd,header,0,header.length,0);fs.closeSync(fd);
-   assert.equal(header.toString('ascii',0,2),'MZ');const pe=header.readUInt32LE(0x3c);assert.equal(header.readUInt16LE(pe+4),0x8664,'Windows executable must be x64');
-  }
- }
  const asar=require('@electron/asar');
  const contents=asar.listPackage(path.join(resources,'app.asar')).map(name=>name.replaceAll('\\','/'));
  assert.ok(contents.includes('/src/desktop/main.cjs'));

@@ -5,6 +5,7 @@
   <p>A lightweight manuscript tracker for macOS.<br>专注稿件进度的 macOS 菜单栏工具。</p>
   <p>
     <a href="https://github.com/xuxiaoooo/PaperTrail/releases/latest">Download for Mac / 下载 Mac 版</a> ·
+    <a href="https://github.com/xuxiaoooo/PaperTrail/releases/tag/chrome-v0.2.0">Chrome 插件版 / Chrome extension</a> ·
     <a href="#中文">中文</a> · <a href="#english">English</a>
   </p>
   <img src="https://img.shields.io/badge/macOS-14%2B-252b27" alt="macOS 14 or later">
@@ -29,6 +30,8 @@
 </details>
 
 ## 中文
+
+当前提供 **macOS 桌面版** 和 **Chrome 插件版**。Windows 版已停止发布。
 
 ### 一眼看到稿件进度
 
@@ -100,6 +103,8 @@ MDPI SuSy 的入口与列表解析已接入；尚未使用真实 MDPI 账号完�
 数据目录：`~/Library/Application Support/PaperTrail/`。日常操作见 [使用指南](docs/使用指南.md)。
 
 ## English
+
+PaperTrail is available as a **macOS desktop app** and a **Chrome extension**. The Windows edition has been retired.
 
 ### Manuscript progress at a glance
 

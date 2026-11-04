@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),{pathToFileURL}=require('node:url');
-const root=path.resolve(__dirname,'..'),target=process.platform==='darwin'?'macos-arm64':'windows-x64';
+const root=path.resolve(__dirname,'..'),target='macos-arm64';
 const runtime=process.env.PAPERTRAIL_TEST_RUNTIME||path.join(root,'build/runtime',target);
 (async()=>{
  const tools=await import(pathToFileURL(path.join(runtime,'browser-module/playwright-core/index.mjs')).href);

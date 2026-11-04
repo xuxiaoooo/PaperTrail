@@ -6,7 +6,7 @@ body:
     id: version
     attributes:
       label: PaperTrail 版本与操作系统
-      placeholder: 1.0 / Windows 11 x64
+      placeholder: macOS 桌面版 1.2.2 / Chrome 插件版 0.2.0
     validations:
       required: true
   - type: textarea

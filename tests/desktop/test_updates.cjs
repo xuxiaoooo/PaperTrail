@@ -10,8 +10,8 @@ assert.equal(compareVersions('1.0.0','1.0.0'),0);
 assert.equal(compareVersions('1.0','1.0.0'),0);
 assert.equal(displayVersion('1.0.0'),'1.0');
 assert.equal(displayVersion('1.1.0'),'1.1');
-assert.throws(()=>releaseFor({format:'papertrail-updates-v1',version:'2.0.0',downloads:{'windows-x64':'file:///private'}},'windows-x64','1.0.0'));
-assert.equal(releaseFor({format:'papertrail-updates-v1',version:'1.1',downloads:{'windows-x64':'https://example.test/setup.exe'}},'windows-x64','1.0.0').newer,true);
+assert.throws(()=>releaseFor({format:'papertrail-updates-v1',version:'2.0.0',downloads:{'macos-arm64':'file:///private'}},'macos-arm64','1.0.0'));
+assert.equal(releaseFor({format:'papertrail-updates-v1',version:'1.1',downloads:{'macos-arm64':'https://example.test/setup.dmg'}},'macos-arm64','1.0.0').newer,true);
 const payload=Buffer.from('synthetic installer');
 const sha256=crypto.createHash('sha256').update(payload).digest('hex');
 const release={tag_name:'v1.2.0',draft:false,prerelease:false,body:'Release notes',assets:[{

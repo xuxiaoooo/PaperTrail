@@ -11,13 +11,12 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-CACHE = Path(os.environ.get('PAPERTRAIL_BUILD_CACHE') or (
-    Path.home() / 'Library/Caches/PaperTrailBuild/downloads' if sys.platform == 'darwin'
-    else Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'PaperTrailBuildCache/downloads'))
+CACHE = Path(os.environ.get('PAPERTRAIL_BUILD_CACHE') or
+    Path.home() / 'Library/Caches/PaperTrailBuild/downloads')
 CACHE.mkdir(parents=True, exist_ok=True)
 TARGET = sys.argv[1]
-if TARGET not in ('macos-arm64', 'windows-x64'):
-    raise SystemExit('Supported targets: macos-arm64, windows-x64')
+if TARGET != 'macos-arm64':
+    raise SystemExit('Supported target: macos-arm64')
 DEST = ROOT / 'build/runtime' / TARGET
 DEST.mkdir(parents=True, exist_ok=True)
 PYTHON_VERSION = '3.13.16'
@@ -42,12 +41,7 @@ def unpack_tar(archive, directory):
 
 
 if not (DEST / 'python/.ready').exists():
-    if TARGET == 'macos-arm64':
-        unpack_tar(download(PYTHON_MAC, 'cpython-macos-arm64-3.13.16.tar.gz'), DEST)
-    else:
-        archive = download(f'https://www.python.org/ftp/python/{PYTHON_VERSION}/python-{PYTHON_VERSION}-embed-amd64.zip', f'python-{PYTHON_VERSION}-embed-amd64.zip')
-        with zipfile.ZipFile(archive) as bundle:
-            bundle.extractall(DEST / 'python')
+    unpack_tar(download(PYTHON_MAC, 'cpython-macos-arm64-3.13.16.tar.gz'), DEST)
     (DEST / 'python/.ready').write_text(PYTHON_VERSION)
 
 # The packaged Electron executable supplies Node via ELECTRON_RUN_AS_NODE.
@@ -68,9 +62,8 @@ with zipfile.ZipFile(download(wheel['url'], wheel['filename'])) as bundle:
         if member.filename.startswith('tzdata/') or 'licenses/' in member.filename:
             bundle.extract(member, DEST)
 
-if TARGET == 'macos-arm64':
-    subprocess.run(['/usr/bin/swiftc', '-O', '-target', 'arm64-apple-macos14.0',
-                    str(ROOT / 'build/config/keychain.swift'), '-o', str(DEST / 'keychain-helper')], check=True)
+subprocess.run(['/usr/bin/swiftc', '-O', '-target', 'arm64-apple-macos14.0',
+                str(ROOT / 'build/config/keychain.swift'), '-o', str(DEST / 'keychain-helper')], check=True)
 
 # The installed Google Chrome supplies the only browser executable.
 if (DEST / 'browsers').exists():

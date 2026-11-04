@@ -1,11 +1,11 @@
 const {_electron}=require('playwright-core');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
-const root=path.resolve(__dirname,'..'),target=process.platform==='darwin'?'macos-arm64':'windows-x64';
+const root=path.resolve(__dirname,'..'),target='macos-arm64';
 const data=fs.mkdtempSync(path.join(os.tmpdir(),'papertrail-first-launch-'));
 const brand=require('../src/desktop/brand.cjs');
-const executable=process.env.PAPERTRAIL_TEST_EXECUTABLE||path.join(root,'build/work',target,process.platform==='darwin'?'mac-arm64/'+brand.englishName+'.app/Contents/MacOS/'+brand.englishName:'win-unpacked/'+brand.englishName+'.exe');
-const resources=process.platform==='darwin'?path.resolve(executable,'../../Resources'):path.join(path.dirname(executable),'resources');
+const executable=process.env.PAPERTRAIL_TEST_EXECUTABLE||path.join(root,'build/work',target,'mac-arm64/'+brand.englishName+'.app/Contents/MacOS/'+brand.englishName);
+const resources=path.resolve(executable,'../../Resources');
 const runtime=path.join(resources,'runtime'),output=path.join(root,'build/test-results');
 fs.mkdirSync(output,{recursive:true});
 const report={target,testData:data,checks:[],errors:[]};
