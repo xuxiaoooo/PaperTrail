@@ -1,0 +1,27 @@
+:root{font-size:12px}
+html,body,#app{width:390px;height:580px;overflow:hidden}
+.shell{height:580px}
+.title-bar{-webkit-app-region:unset}
+.title-bar .brand img{width:21px;height:21px}
+main{padding:12px 13px 16px}
+.paper-card h2{margin-bottom:7px}
+.account-head h2{max-width:230px}
+.account-line{padding-bottom:0}
+.account-actions{justify-content:flex-start}
+.account-actions .button{min-height:25px}
+.site-url{font-size:9px;color:#9ca5b3;overflow-wrap:anywhere}
+.run{font-size:10px;color:#768572;line-height:1.5;margin:3px 0 0}
+.run.error{color:#b96c73}
+.site-tools{display:flex;gap:5px;flex-wrap:wrap;margin-top:9px}
+.site-tools .button{min-height:25px}
+.paper-title{font-size:11px;line-height:1.5;color:#8792a2;margin-top:2px;overflow-wrap:anywhere}
+.log-line p{overflow-wrap:anywhere}
+.log-group summary span{line-height:1.5}
+.detail-event span{overflow-wrap:anywhere}
+.modal-body .button-row{align-items:center}
+.modal-body .button-row input[type=time]{width:120px}
+.settings-check{display:flex;align-items:center;gap:7px;font-size:11px}
+.settings-check input{accent-color:#29382f}
+.help{margin:0}
+.button-row{gap:6px}
+#toast{z-index:100}

@@ -51,7 +51,7 @@ PaperTrail 把你添加的稿件集中在一个紧凑的竖向窗口中。每篇
 
 ### 功能
 
-**新增独立 Chrome 插件版（0.1.0）**：桌面版继续保留。插件使用日常 Chrome 登录会话，在侧边栏显示稿件、按稿件折叠的变化日志、定时刷新与本地备份；读取时优先使用已打开的列表页。安装和适配范围见 [Chrome 插件说明](chrome-extension/README.md)。插件处于初版，真实 IEEE 会话和各平台页面仍需端到端验证。
+**独立 Chrome 插件版（0.2.0）**：桌面版继续保留。点击工具栏图标即可打开与桌面版同风格的弹窗，查看稿件、按稿件折叠的变化日志、定时刷新与本地备份；读取时优先使用已打开的列表页。安装和适配范围见 [Chrome 插件说明](chrome-extension/README.md)。
 
 - **按稿件号跟踪**：只跟踪你主动添加的稿件，保留网站提供的原始状态文字。
 - **修订稿连续追踪**：R1/R2 等稿号变化沿用原稿件和日志，并保留历史稿号。
@@ -122,7 +122,7 @@ The installer includes Electron, Python and the reader module. It uses the insta
 
 ### Features
 
-**Separate Chrome extension (0.1.0):** The desktop app remains available. The extension uses your regular Chrome session and provides a side panel, per-manuscript history, schedules and local backups. See the [extension guide](chrome-extension/README.md). Live IEEE account validation remains pending.
+**Separate Chrome extension (0.2.0):** The desktop app remains available. Click its toolbar icon to open a popup styled like the desktop app, with per-manuscript history, schedules and local backups. It uses your regular Chrome session. See the [extension guide](chrome-extension/README.md).
 
 - **Track revisions continuously.** R1/R2 manuscript numbers keep the original manuscript and history, with earlier numbers retained.
 - **Keep a local trail.** Expand history by manuscript to see subsequent changes, counts and dates; existing publisher history is not imported.

@@ -11,7 +11,6 @@ async function ensureAlarm() {
   }
 }
 chrome.runtime.onInstalled.addListener(async () => {
-  await chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true});
   await ensureAlarm();
 });
 chrome.runtime.onStartup.addListener(ensureAlarm);
@@ -28,7 +27,7 @@ async function extract(tabId, platform) {
 
 async function readSite(site) {
   const granted = await chrome.permissions.contains({origins: permissionOrigins(site)});
-  if (!granted) throw new Error('缺少网站访问权限；请在侧边栏重新授权');
+  if (!granted) throw new Error('缺少网站访问权限；请在期刊账号中重新授权');
   const origin = new URL(site.url).origin;
   const openTabs = (await chrome.tabs.query({})).filter(tab => {
     if (!tab.url?.startsWith('https://')) return false;
@@ -82,7 +81,7 @@ async function refreshSite(site) {
     if (latest.settings.notifications && changes.length) {
       await chrome.notifications.create({type: 'basic', iconUrl: 'icon.png',
         title: `PaperTrail · ${site.label}`,
-        message: `${changes.length} 篇稿件状态有变化，打开侧边栏查看。`});
+        message: `${changes.length} 篇稿件状态有变化，点击插件图标查看。`});
     }
   } catch (error) {
     await updateRun(site.id, 'error', error.message || String(error));
