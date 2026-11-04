@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PaperTrail for Chrome</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header><div><strong>PaperTrail</strong><small id="version"></small></div><button id="refresh-all">全部刷新</button></header>
+  <main>
+    <p id="notice" role="status"></p>
+    <section class="panel">
+      <h2>投稿网站</h2>
+      <form id="add-site">
+        <label>名称<input id="site-label" required placeholder="例如 IEEE Transactions"></label>
+        <label>投稿网址<input id="site-url" type="url" required placeholder="https://…"></label>
+        <label>系统<select id="site-platform">
+          <option value="auto">自动识别</option><option value="research_exchange">IEEE / Research Exchange</option>
+          <option value="scholarone">ScholarOne</option><option value="editorial_manager">Editorial Manager</option>
+          <option value="wiley">Wiley</option><option value="mdpi">MDPI SuSy</option>
+        </select></label>
+        <button type="submit">添加并授权</button>
+      </form>
+      <div id="sites"></div>
+    </section>
+    <section class="panel">
+      <h2>稿件与变化日志</h2>
+      <div id="papers" class="empty">尚无稿件。添加网站并登录后刷新。</div>
+    </section>
+    <section class="panel">
+      <h2>定时刷新</h2>
+      <label>时区<input id="timezone" placeholder="Asia/Shanghai"></label>
+      <div id="refresh-times"></div>
+      <div class="inline"><input id="new-time" type="time"><button id="add-time" type="button">添加时间</button></div>
+      <label class="check"><input id="notifications" type="checkbox">状态变化时通知我</label>
+      <p class="hint">Chrome 运行时按所选时区刷新，网站可能要求重新验证。</p>
+    </section>
+    <section class="panel">
+      <h2>数据备份</h2>
+      <div class="inline"><button id="export" type="button">导出 JSON</button><button id="import" type="button">导入 JSON</button></div>
+      <input id="import-file" type="file" accept="application/json,.json" hidden>
+      <p class="hint">备份包含网站地址、稿件与日志；不包含 Chrome 登录会话。</p>
+    </section>
+  </main>
+  <script type="module" src="panel.mjs"></script>
+</body>
+</html>

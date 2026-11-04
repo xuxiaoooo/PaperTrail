@@ -9,6 +9,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node scripts/test.cjs",
+    "test:chrome": "node --test tests/chrome/*.mjs",
     "prepare:mac": "python3 scripts/prepare_runtime.py macos-arm64",
     "prepare:win": "python3 scripts/prepare_runtime.py windows-x64",
     "package:mac": "electron-builder --config build/config/electron-builder.cjs --mac dmg --arm64 --publish never",

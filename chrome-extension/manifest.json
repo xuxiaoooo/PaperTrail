@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "PaperTrail for Chrome",
+  "version": "0.1.0",
+  "description": "在日常 Chrome 会话中追踪投稿状态和变化日志。",
+  "minimum_chrome_version": "116",
+  "icons": {"128": "icon.png"},
+  "permissions": ["storage", "tabs", "scripting", "alarms", "sidePanel", "notifications"],
+  "optional_host_permissions": ["https://*/*"],
+  "action": {"default_title": "打开 PaperTrail"},
+  "side_panel": {"default_path": "panel.html"},
+  "background": {"service_worker": "worker.mjs", "type": "module"}
+}
