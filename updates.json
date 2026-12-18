@@ -1,9 +1,8 @@
 {
   "format": "papertrail-updates-v1",
-  "version": "1.2.2",
-  "notes": "PaperTrail 1.2.2：按账号打开投稿网站，自动使用已保存的密码登录，并保留 Chrome 窗口供继续操作。",
+  "version": "1.2.3",
+  "notes": "PaperTrail 1.2.3 修复了 Editorial Manager 登录时的弹窗和折叠表单问题，并延长 ScholarOne 慢速页面的等待时间。",
   "downloads": {
-    "macos-arm64": "https://github.com/xuxiaoooo/PaperTrail/releases/download/v1.2.2/PaperTrail-1.2.2-Mac.dmg",
-    "windows-x64": "https://github.com/xuxiaoooo/PaperTrail/releases/download/v1.2.2/PaperTrail-1.2.2-Windows.exe"
+    "macos-arm64": "https://github.com/xuxiaoooo/PaperTrail/releases/download/v1.2.3/PaperTrail-1.2.3-Mac.dmg"
   }
 }
