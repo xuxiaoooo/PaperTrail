@@ -1,12 +1,41 @@
+const passwordPrompt = /Alternatively,?\s+use your username and password/i;
+const cookieButtons = scope => [
+  scope.locator('#onetrust-accept-btn-handler'),
+  scope.getByText(/^(?:Accept\s*Cookies|接受\s*Cookies)$/i).first()
+];
+
+export async function installCookieHandlers(page) {
+  for (const button of cookieButtons(page)) {
+    await page.addLocatorHandler(button, () => button.click());
+  }
+}
+
+export async function dismissFrameCookies(page) {
+  for (const frame of page.frames()) {
+    // A manual click in the main frame triggers its own handler and then waits
+    // for the already dismissed button to become visible again.
+    if (frame === page.mainFrame()) continue;
+    for (const button of cookieButtons(frame)) {
+      try {
+        if (await button.isVisible()) await button.click({timeout: 2000});
+      } catch (error) {
+        // Login can replace the content frame while checking its banner.
+        if (frame.isDetached()) break;
+        if (error.name !== 'TimeoutError' || await button.isVisible()) throw error;
+      }
+    }
+  }
+}
+
 // Recognize the login form and author pages across EM's top page and content frame.
 export async function ensureEditorialManagerLogin(page, input, {
-  dismissCookies = async () => {}, onStage = () => {}, timeout = input.interactive ? 120000 : 20000
+  onStage = () => {}, timeout = input.interactive ? 120000 : 20000
 } = {}) {
   let deadline = Date.now() + timeout, submitted = false, openedLogin = false, credentialsRejected = false;
   try {
     while (Date.now() < deadline) {
       if (page.isClosed()) throw new Error('login_incomplete');
-      await dismissCookies();
+      await dismissFrameCookies(page);
       const frames = page.frames();
       for (const frame of frames) {
         if (await frame.getByText('The Username or Password you entered does not match any records in our database.',
@@ -25,7 +54,9 @@ export async function ensureEditorialManagerLogin(page, input, {
         let formFound = false;
         for (const frame of frames) {
           const password = frame.locator('input[type="password"]:visible').first();
-          const passwordLogin = frame.getByRole('button', {name: /Alternatively, use your username and password/i}).first();
+          // Some journals render this as a disclosure or text link.
+          const passwordLogin = frame.getByRole('button', {name: passwordPrompt})
+            .or(frame.getByText(passwordPrompt)).filter({visible: true}).first();
           if (!await password.isVisible().catch(() => false) &&
               await passwordLogin.isVisible().catch(() => false) &&
               await passwordLogin.getAttribute('aria-expanded') !== 'true') {

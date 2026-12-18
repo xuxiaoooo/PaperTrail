@@ -3,7 +3,7 @@ import {mkdir, chmod, writeFile} from 'node:fs/promises';
 import {openReaderContext,closeReaderContext} from './reader_context.mjs';
 import {isEditorialManagerUrl} from './portal_urls.mjs';
 import {readEditorialManagerTable,expandEditorialManagerPage} from './editorial_manager_rows.mjs';
-import {ensureEditorialManagerLogin} from './editorial_manager_login.mjs';
+import {dismissFrameCookies,ensureEditorialManagerLogin,installCookieHandlers} from './editorial_manager_login.mjs';
 import {saveReaderSession} from './reader_session.mjs';
 import {matchesTracked} from './manuscript_identity.mjs';
 
@@ -28,24 +28,13 @@ try {
   page.setDefaultTimeout(20000);
   page.setDefaultNavigationTimeout(40000);
   if(!cookieHandlersReady) {
-    const cookieAccept = page.locator('#onetrust-accept-btn-handler');
-    await page.addLocatorHandler(cookieAccept,async()=>{await cookieAccept.click();});
-    const emCookieAccept = page.getByText(/^(?:Accept\s*Cookies|接受\s*Cookies)$/i).first();
-    await page.addLocatorHandler(emCookieAccept,async()=>{await emCookieAccept.click();});
+    await installCookieHandlers(page);
     cookieHandlersReady=true;
   }
   stage = 'login';
   await page.goto(input.login_url, {waitUntil:'domcontentloaded'});
   const content = () => page.frameLocator('iframe#content');
-  const dismissCookies = async () => {
-    for (const frame of page.frames()) {
-      const accept = frame.locator('#onetrust-accept-btn-handler');
-      if (await accept.isVisible()) await accept.click();
-      const nativeAccept = frame.getByText(/^(?:Accept\s*Cookies|接受\s*Cookies)$/i).first();
-      if (await nativeAccept.isVisible()) await nativeAccept.click();
-    }
-  };
-  await ensureEditorialManagerLogin(page, input, {dismissCookies, onStage: value => {stage = value;}});
+  await ensureEditorialManagerLogin(page, input, {onStage: value => {stage = value;}});
   await saveReaderSession(context, input);
   if (input.connect_only) {
     process.stdout.write(JSON.stringify({ok:true, rows:[]})+'\n');
@@ -64,7 +53,7 @@ try {
   await content().locator('#datatable').waitFor({state:'visible',timeout:1200}).catch(error=>{if(error.name!=='TimeoutError')throw error;});
   if(await content().locator('#datatable').isVisible()) await collectRows();
   stage = 'author';
-  await dismissCookies();
+  await dismissFrameCookies(page);
   if (!await content().getByRole('heading', {name:'Author Main Menu', exact:true}).first().isVisible())
     await page.locator('#MainMenu').click();
   await content().getByRole('heading', {name:'Author Main Menu', exact:true}).first().waitFor({state:'visible'});

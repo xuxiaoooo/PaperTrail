@@ -12,6 +12,12 @@ assert.equal(reordered.rows[0].number, 'EXAMPLE-002');
 assert.equal(reordered.rows[0].status_date, '');
 assert.equal(reordered.rows[0].raw_status, 'Under Review');
 
+const coauthor = editorialManagerRows([[['Action', 'Manuscript Number', 'Title', 'Authorship',
+  'Initial Date Submitted', 'Status Date', 'Current Status'],
+  ['Action Links', 'TEST-D-26-001', 'Fixture manuscript', 'Other Author', 'Dec 15, 2026', 'Dec 17, 2026', 'With Editor']]]);
+assert.deepEqual(coauthor.rows, [{number: 'TEST-D-26-001', title_en: 'Fixture manuscript',
+  submitted_at: 'Dec 15, 2026', status_date: 'Dec 17, 2026', raw_status: 'With Editor'}]);
+
 const revision = [['Manuscript Number', 'Title', 'Action'], ['EXAMPLE-003', 'Revision example', 'Revise Submission']];
 assert.equal(editorialManagerRows([revision], 'Submissions Needing Revision').rows[0].raw_status, 'Submissions Needing Revision');
 assert.deepEqual(editorialManagerRows([revision], 'Submissions with a Decision'), {recognized: false, rows: []});

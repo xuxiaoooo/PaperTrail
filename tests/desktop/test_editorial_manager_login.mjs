@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {openReaderContext, closeReaderContext} from '../../src/readers/reader_context.mjs';
-import {ensureEditorialManagerLogin} from '../../src/readers/editorial_manager_login.mjs';
+import {ensureEditorialManagerLogin, installCookieHandlers} from '../../src/readers/editorial_manager_login.mjs';
 import {readEditorialManagerTable} from '../../src/readers/editorial_manager_rows.mjs';
 import {readerCookies, saveReaderSession} from '../../src/readers/reader_session.mjs';
 
@@ -44,6 +44,14 @@ const open = async () => {
       <th>Manuscript Number</th><th>Title</th><th>Initial Date Submitted</th><th>Current Status</th>
       </tr></thead><tbody><tr><td>TEST-001</td><td>Fixture manuscript</td><td>02 Oct 2026</td><td>Under Review</td></tr></tbody></table>`
       : '<h1>Author Main Menu</h1><a href="#">Submissions Being Processed</a>';
+    else if (mode === 'cookie-login' && !url.pathname.endsWith('/login')) body = `
+      <button id="onetrust-accept-btn-handler" onclick="this.hidden=true">接受Cookies</button>
+      <iframe id="content" src="${base}login"></iframe>`;
+    else if (mode === 'cookie-login') body = `
+      <button onclick="this.remove();document.querySelector('details').hidden=false">Accept Cookies</button>
+      <details hidden><summary>Alternatively, use your username and password</summary>
+        <form method="post" action="${base}login"><input name="username"><input type="password" name="password"><button>Author Login</button></form>
+      </details>`;
     else if (mode === 'landing' && !url.pathname.endsWith('/login')) body = `<a href="${base}login">Login</a>`;
     else if (mode === 'frame-form' && !url.pathname.endsWith('/login')) body = `<iframe id="content" src="${base}login"></iframe>`;
     else if (mode === 'collapsed-form' && !url.pathname.endsWith('/login')) body = `<iframe id="content" src="${base}login"></iframe>`;
@@ -105,6 +113,13 @@ try {
   await page.getByRole('link', {name: 'Complete manual login'}).click();
   await manualLogin;
   assert.equal(loginPosts, 7); // A visible window lets the user correct a rejected password and complete login.
+  await context.clearCookies(); mode = 'cookie-login'; input.interactive = false;
+  page.setDefaultTimeout(3000);
+  await installCookieHandlers(page);
+  await login(page);
+  assert.equal(loginPosts, 8);
+  assert.equal(await page.locator('#onetrust-accept-btn-handler').isHidden(), true);
+  assert.equal(await page.frameLocator('#content').getByRole('heading', {name:'Author Main Menu'}).isVisible(), true);
   console.log('EM modern header, manual-login recovery, session-only cookie restoration and credential rejection passed.');
 } finally {
   if (context) await closeReaderContext(context);

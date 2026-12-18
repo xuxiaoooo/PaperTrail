@@ -201,7 +201,7 @@ def state():
                 a['sync_error'] for a in result['accounts'] if a['id'] in used_accounts):
             complete_through = min(p['last_success'] for p in papers)
             result['last_checked_at'] = max(result['last_checked_at'] or '', complete_through)
-    result.update(token=TOKEN, keychain_ready=credential_store.ready(), version=os.environ.get('PAPERTRAIL_VERSION','1.2.2'), profile=PROFILE.state(),
+    result.update(token=TOKEN, keychain_ready=credential_store.ready(), version=os.environ.get('PAPERTRAIL_VERSION','1.2.3'), profile=PROFILE.state(),
                   auto_refresh=SCHEDULE.state(), sync_in_progress=SYNC_LOCK.locked())
     return result
 

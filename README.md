@@ -10,7 +10,7 @@
   </p>
   <img src="https://img.shields.io/badge/macOS-14%2B-252b27" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Apple_Silicon-arm64-547b68" alt="Apple Silicon arm64">
-  <img src="https://img.shields.io/badge/Release-1.2.2-547b68" alt="Release 1.2.2">
+  <img src="https://img.shields.io/badge/Release-1.2.3-547b68" alt="Release 1.2.3">
   <img src="https://img.shields.io/badge/Data-Local-547b68" alt="Local data">
   <img src="https://img.shields.io/badge/License-PolyForm_Noncommercial-8a7654" alt="PolyForm Noncommercial license">
 </div>
@@ -50,7 +50,7 @@ PaperTrail 把你添加的稿件集中在一个紧凑的竖向窗口中。每篇
 
 此前一次本机开发阶段对比中，两个稿件场景的进程 RSS 总和从 **1,227.6 MB 降至 511.2 MB，约减少 58.4%**，进程数量从 **15 个降至 5 个**。这是旧版的单机样本，不代表本版或所有设备上的占用；RSS 总和也不等于实际物理内存占用。测量方法见 [资源占用记录](docs/performance/README.md)。
 
-安装包包含 Electron、Python 和读取模块，直接使用系统已安装的 **Google Chrome**，不再下载 Firefox 或 Chromium。读取期刊网站状态仍需联网。此前本机 1.2 构建的标准 Mac DMG 为 **148 MiB**，旧版 1.1 Release 约 **545 MiB**；1.2.2 的实际大小以 Release 文件为准。
+安装包包含 Electron、Python 和读取模块，直接使用系统已安装的 **Google Chrome**，不再下载 Firefox 或 Chromium。读取期刊网站状态仍需联网。此前本机 1.2 构建的标准 Mac DMG 为 **148 MiB**，旧版 1.1 Release 约 **545 MiB**；1.2.3 的实际大小以 Release 文件为准。
 
 ### 功能
 
@@ -82,7 +82,7 @@ MDPI SuSy 的入口与列表解析已接入；尚未使用真实 MDPI 账号完�
 
 ### 为 Mac 设计
 
-- **Apple Silicon（arm64），macOS 14 或更新版本**；本次发布在 macOS 27.0.1 上验证。
+- **Apple Silicon（arm64），macOS 14 或更新版本**；本次发布在 macOS 27.3 上验证。
 - 原生菜单栏入口、Retina 图标、紧凑的竖向主窗口。
 - 默认窗口约为主屏幕 **1/4 宽、2/3 高**，可调整大小。
 - 主窗口关闭后，运行中的 Dock 图标随之隐藏；可通过菜单栏重新打开。
@@ -96,7 +96,7 @@ MDPI SuSy 的入口与列表解析已接入；尚未使用真实 MDPI 账号完�
 3. 启动 PaperTrail，在“期刊账号”中添加期刊网址及账号。
 4. 添加稿件号，完成网站验证后刷新，即可开始跟踪。
 
-从 1.1 升级时需先手动安装 1.2.2；从 1.2 可在“设置与数据”中使用“检查并安装更新”。从旧版切换到 Chrome 后，个别网站可能要求重新登录。
+从 1.1 升级时需先手动安装 1.2.3；从 1.2 可在“设置与数据”中使用“检查并安装更新”。从旧版切换到 Chrome 后，个别网站可能要求重新登录。
 
 **当前发行包使用本地签名，尚未经过 Apple 公证。** macOS 首次打开可能提示开发者验证；相关机制及手动处理方式见 [Apple 官方说明](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)。Release 同时提供 SHA-256 校验文件和完整源码。
 
@@ -123,7 +123,7 @@ Click the macOS menu bar icon to see every tracked manuscript. Refresh from the 
 
 A previous local development comparison with two tracked manuscripts recorded total process RSS falling from **1,227.6 MB to 511.2 MB, about 58.4%**, and the process count from **15 to 5**. This was a sample of an older version, not a guarantee for this release or all devices. Summed RSS is not physical memory footprint. See [resource measurements](docs/performance/README.md) for the method.
 
-The installer includes Electron, Python and the reader module. It uses the installed **Google Chrome** and does not download a second browser. Checking publisher websites still requires an internet connection. A local 1.2 standard Mac build was **148 MiB**, versus about **545 MiB** for the 1.1 Release; see the 1.2.2 Release for its actual file size.
+The installer includes Electron, Python and the reader module. It uses the installed **Google Chrome** and does not download a second browser. Checking publisher websites still requires an internet connection. A local 1.2 standard Mac build was **148 MiB**, versus about **545 MiB** for the 1.1 Release; see the 1.2.3 Release for its actual file size.
 
 ### Features
 
@@ -154,7 +154,7 @@ MDPI SuSy entry and list parsing are implemented but have not yet been validated
 
 ### Made for Mac
 
-- **Apple Silicon (arm64), macOS 14 or later.** This release was tested on macOS 27.0.1.
+- **Apple Silicon (arm64), macOS 14 or later.** This release was tested on macOS 27.3.
 - Native menu bar access, Retina icons and a compact portrait window.
 - Default window size is approximately **one quarter of screen width and two thirds of screen height**; it is resizable.
 - Dock visibility follows the main window; reopen it from the menu bar.
@@ -168,7 +168,7 @@ MDPI SuSy entry and list parsing are implemented but have not yet been validated
 3. Open PaperTrail and add a journal URL and account under **期刊账号** (Journal accounts).
 4. Add a manuscript number, complete any website verification, and refresh.
 
-To upgrade from 1.1, install 1.2.2 manually once. Version 1.2 can use **检查并安装更新** in Settings. Some sites may ask you to sign in again after switching to Chrome.
+To upgrade from 1.1, install 1.2.3 manually once. Version 1.2 can use **检查并安装更新** in Settings. Some sites may ask you to sign in again after switching to Chrome.
 
 **The current distribution is locally signed and is not Apple-notarized.** macOS may show a developer-verification notice on first launch. See [Apple's guidance](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac) for how the system handles these apps. SHA-256 checksums and complete source are provided with the release.
 

@@ -1,7 +1,7 @@
 {
   "name": "papertrail-desktop",
   "productName": "PaperTrail",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "PaperTrail — Track every manuscript. Keep every change.",
   "author": "PaperTrail",
   "private": true,

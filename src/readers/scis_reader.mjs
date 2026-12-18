@@ -3,6 +3,7 @@
 import {mkdir, chmod, writeFile} from 'node:fs/promises';
 import {openReaderContext,closeReaderContext} from './reader_context.mjs';
 import {isScholarOneUrl} from './portal_urls.mjs';
+import {openAuthorDashboard,openManuscriptQueue,waitForQueueData} from './scholarone_dashboard.mjs';
 import {matchesTracked} from './manuscript_identity.mjs';
 
 import {runReader} from './reader_worker.mjs';
@@ -35,31 +36,29 @@ try {
     await dialog.dismiss();
   });
   page.setDefaultTimeout(20000);
-  page.setDefaultNavigationTimeout(40000);
+  page.setDefaultNavigationTimeout(60000);
+  const loginTimeout = input.interactive ? 120000 : 60000;
   stage = 'login';
   await page.goto(input.login_url, {waitUntil: 'domcontentloaded'});
   const rejectCookies = page.locator('#onetrust-reject-all-handler');
   if(!cookieHandlersReady) {await page.addLocatorHandler(rejectCookies,async()=>{await rejectCookies.click();});cookieHandlersReady=true;}
-  if (await rejectCookies.isVisible()) await rejectCookies.click();
   const authorLink = () => page.locator('a').filter({hasText: /^\s*Author\s*$/});
   await Promise.race([
-    page.locator('#USERID').waitFor({state: 'visible', timeout: input.interactive ? 120000 : 30000}),
-    authorLink().first().waitFor({state: 'visible', timeout: input.interactive ? 120000 : 30000})
+    page.locator('#USERID').waitFor({state: 'visible', timeout: loginTimeout}),
+    authorLink().first().waitFor({state: 'visible', timeout: loginTimeout})
   ]);
   if (await page.locator('#USERID').isVisible()) {
     stage = 'credentials';
     await page.locator('#USERID').fill(input.username);
     await page.locator('#PASSWORD').fill(input.password);
     input.password = '';
-    await page.locator('#logInButton').click();
+    await page.locator('#logInButton').click({noWaitAfter:true});
     stage = 'signed-in';
-    await authorLink().first().waitFor({state: 'visible', timeout: input.interactive ? 120000 : 30000});
+    await authorLink().first().waitFor({state: 'visible', timeout: loginTimeout});
   }
   input.password = '';
-  if (await rejectCookies.isVisible()) await rejectCookies.click();
   stage = 'author';
-  await authorLink().first().click();
-  await page.locator('#authorDashboardQueue').waitFor({state: 'visible'});
+  await openAuthorDashboard(page, authorLink().first());
   if(input.connect_only) {
     process.stdout.write(JSON.stringify({ok:true,rows:[]})+'\n');
     return;
@@ -67,41 +66,34 @@ try {
   const collected = new Map();
   const queues = ['Submitted Manuscripts', 'Manuscripts with Decisions', 'Manuscripts I Have Co-Authored'];
   for (const queue of queues) {
-    // The site can remember a different queue from the previous session.
-    const link = page.getByRole('link', {name: queue, exact: false});
-    if (!await link.count()) continue;
-    await link.first().click();
-    await page.getByRole('heading', {name: queue, exact: true}).waitFor({state: 'visible'});
-    await page.locator('#authorDashboardQueue').waitFor({state: 'visible'});
+    stage = 'queue';
+    if (!await openManuscriptQueue(page, queue)) continue;
     stage = 'read';
-    const pageSize = page.locator('select[name="authorDashboardQueue_length"]').first();
-    await page.locator('#authorDashboardQueue_wrapper').waitFor({state:'visible'});
-    await page.locator('#authorDashboardQueue_processing').waitFor({state:'hidden'});
-    if (await pageSize.isVisible()) await pageSize.selectOption('50');
     while (true) {
-    const rows = await page.locator('#authorDashboardQueue').evaluate(table =>
-      [...table.querySelectorAll(':scope > tbody > tr[id^="queue_"]')].map(row => {
-        const cell = name => [...row.children].find(td => td.getAttribute('data-label')?.toLowerCase() === name);
-        const titleParts = [];
-        for (const node of cell('title')?.childNodes || []) {
-          if (node.nodeName === 'BR' || node.nodeName === 'A' || node.nodeName === 'BUTTON') break;
-          titleParts.push(node.textContent);
-        }
-        return {
-          number: (cell('id')?.textContent || '').replace(/\s*\(REX-[^)]*\)/g, '').trim(),
-          title_en: titleParts.join('').trim().replace(/\s+/g, ' '),
-          raw_status: [...(cell('status')?.querySelectorAll('.pagecontents') || [])].map(e => e.textContent.trim()).filter(Boolean).join(' · '),
-          submitted_at: cell('submitted')?.textContent.trim() || ''
-        };
-      })
-    );
-    for (const row of rows.filter(wanted)) {
-      if (!row.number || !row.title_en || !row.raw_status) throw new Error('unrecognized_table');
-      collected.set(row.number, row);
-    }
-    const next = page.locator('#authorDashboardQueue_next');
-    if (!await next.isVisible() || /disabled/.test(await next.getAttribute('class') || '')) break;
-    await next.click();
+      await waitForQueueData(page);
+      const rows = await page.locator('#authorDashboardQueue').evaluate(table =>
+        [...table.querySelectorAll(':scope > tbody > tr[id^="queue_"]')].map(row => {
+          const cell = name => [...row.children].find(td => td.getAttribute('data-label')?.toLowerCase() === name);
+          const titleParts = [];
+          for (const node of cell('title')?.childNodes || []) {
+            if (node.nodeName === 'BR' || node.nodeName === 'A' || node.nodeName === 'BUTTON') break;
+            titleParts.push(node.textContent);
+          }
+          return {
+            number: (cell('id')?.textContent || '').replace(/\s*\(REX-[^)]*\)/g, '').trim(),
+            title_en: titleParts.join('').trim().replace(/\s+/g, ' '),
+            raw_status: [...(cell('status')?.querySelectorAll('.pagecontents') || [])].map(e => e.textContent.trim()).filter(Boolean).join(' · '),
+            submitted_at: cell('submitted')?.textContent.trim() || ''
+          };
+        })
+      );
+      for (const row of rows.filter(wanted)) {
+        if (!row.number || !row.title_en || !row.raw_status) throw new Error('unrecognized_table');
+        collected.set(row.number, row);
+      }
+      const next = page.locator('#authorDashboardQueue_next');
+      if (!await next.isVisible() || /disabled/.test(await next.getAttribute('class') || '')) break;
+      await next.click();
     }
   }
   process.stdout.write(JSON.stringify({ok: true, rows: [...collected.values()]})+'\n');
