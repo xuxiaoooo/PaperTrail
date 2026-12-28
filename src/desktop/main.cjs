@@ -9,6 +9,7 @@ const {githubReleaseFor,downloadVerified,stageMacUpdate,displayVersion} = requir
 const brand=require('./brand.cjs');
 const {dataPath:resolveDataPath}=require('./data-path.cjs');
 const {mainSize,popupBounds}=require('./window-layout.cjs');
+const {bindWindowShortcuts}=require('./window-shortcuts.cjs');
 
 protocol.registerSchemesAsPrivileged([{scheme:'papertrail',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
 const project = path.resolve(__dirname,'../..');
@@ -32,6 +33,9 @@ const defaults={keepRunning:true,startAtLogin:false};
 function readConfig(){try{return {...defaults,...JSON.parse(fs.readFileSync(configPath,'utf8'))};}catch{return {...defaults};}}
 let preferences=readConfig();
 function saveConfig(){fs.mkdirSync(dataPath,{recursive:true});fs.writeFileSync(configPath,JSON.stringify(preferences,null,2),{mode:0o600});}
+function syncLoginItem(enabled){
+  if(app.isPackaged&&!process.env.PAPERTRAIL_TEST_DATA_DIR)app.setLoginItemSettings({openAtLogin:enabled,args:['--hidden']});
+}
 function log(message){fs.mkdirSync(path.join(dataPath,'logs'),{recursive:true});fs.appendFileSync(path.join(dataPath,'logs/desktop.log'),`${new Date().toISOString()} ${message}\n`);}
 function cleanupPreviousUpdate(){
   const marker=path.join(dataPath,'updates/pending-cleanup.json');
@@ -101,13 +105,13 @@ function startBackend(){return new Promise((resolve,reject)=>{
   });
 });}
 async function stopBackend(){
-  if(stopped)return;stopped=true;
   closePopup();
   const child=backend;
-  if(!child || child.exitCode!==null)return;
+  if(!child||child.exitCode!==null||child.signalCode!==null)return;
   try{await api('/api/shutdown',{});}catch{}
+  if(child.exitCode!==null||child.signalCode!==null)return;
   await Promise.race([new Promise(resolve=>child.once('exit',resolve)),new Promise(resolve=>setTimeout(resolve,10000))]);
-  if(child.exitCode===null){
+  if(child.exitCode===null&&child.signalCode===null){
     if(process.platform==='win32')await new Promise(resolve=>spawn('taskkill',['/pid',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'}).once('exit',resolve));
     else {try{process.kill(-child.pid,'SIGTERM');}catch{child.kill('SIGTERM');}}
   }
@@ -121,6 +125,7 @@ function createWindow(){
     title:brand.name+' · Manuscripts',backgroundColor:'#f6f5f2',icon:path.join(assets,'icon.png'),
     ...(process.platform==='darwin'?{titleBarStyle:'hiddenInset',trafficLightPosition:{x:12,y:13}}:{}),
     webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:true}});
+  bindWindowShortcuts(window,app);
   window.once('ready-to-show',()=>{window.show();syncDock();});
   window.on('close',()=>{mainClosing=true;lastWindowBounds=window.getBounds();});
   window.on('closed',()=>{window=null;syncDock();});
@@ -131,10 +136,11 @@ function createWindow(){
   return window.loadURL('papertrail://app/');
 }
 function createMenus(){
-  const applicationMenu=[{label:brand.name,submenu:[{label:'关于 '+brand.name,click:()=>action('about')},{label:'设置',accelerator:'CmdOrCtrl+,',click:()=>action('settings')},{type:'separator'},{label:'退出 '+brand.name,accelerator:'CmdOrCtrl+Q',click:()=>app.quit()}]},
+  const applicationMenu=[{label:brand.name,submenu:[{label:'关于 '+brand.name,click:()=>action('about')},{label:'设置',accelerator:'CmdOrCtrl+,',click:()=>action('settings')},{type:'separator'},{id:'quit-app',role:'quit',label:'退出 '+brand.name,accelerator:process.platform==='darwin'?'Command+Q':'Ctrl+Q'}]},
     {label:'编辑',submenu:[{role:'undo'},{role:'redo'},{type:'separator'},{role:'cut'},{role:'copy'},{role:'paste'},{role:'selectAll'}]},
     {label:'窗口',submenu:[{role:'minimize'},{id:'show-main',label:'显示主窗口',click:showWindow},{role:'togglefullscreen'}]},
     {label:'帮助',submenu:[{label:'备份与恢复',click:()=>action('profile')},{label:'检查更新',click:()=>checkUpdates()},{label:'打开数据目录',click:()=>shell.openPath(dataPath)}]}];
+  if(process.platform==='darwin')applicationMenu[2].submenu.unshift({id:'close-window',role:'close',label:'关闭窗口',accelerator:'Command+W'});
   if(!app.isPackaged)applicationMenu[2].submenu.push({role:'toggleDevTools'});
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu));
   const trayImage=process.platform==='darwin'?nativeImage.createFromPath(path.join(assets,'trayTemplate.png')):
@@ -160,6 +166,7 @@ async function toggleTrayPopup(){
     ...(process.platform==='darwin'?{type:'panel'}:{}),title:brand.name+' · Overview',backgroundColor:'#ffffff',
     webPreferences:{preload:path.join(__dirname,'tray-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
   const current=popup;
+  bindWindowShortcuts(current,app);
   current.on('blur',closePopup);
   current.on('closed',()=>{if(popup===current)popup=null;clearInterval(trayTimer);trayTimer=null;syncDock();});
   current.webContents.setWindowOpenHandler(()=>({action:'deny'}));
@@ -249,7 +256,7 @@ function registerIpc(){
   handle('info',()=>({version:displayVersion(app.getVersion()),platform:process.platform,arch:process.arch,preferences,brand}));
   handle('preferences',value=>{
     if(typeof value?.keepRunning!=='boolean'||typeof value?.startAtLogin!=='boolean')throw new Error('设置格式无效');
-    if(app.isPackaged)app.setLoginItemSettings({openAtLogin:value.startAtLogin,args:['--hidden']});
+    syncLoginItem(value.startAtLogin);
     preferences={keepRunning:value.keepRunning,startAtLogin:app.isPackaged&&value.startAtLogin};saveConfig();return {ok:true,preferences};
   });
   handle('backup',backupData);handle('restore',restoreData);
@@ -264,13 +271,19 @@ if(!singleInstance){app.quit();}else{
   app.on('second-instance',showWindow);
   app.on('activate',()=>{if(!quitting&&!mainClosing&&(!popup||popup.isDestroyed())&&window&&!window.isDestroyed())showWindow();});
   app.on('window-all-closed',()=>{if(!backendBase||!preferences.keepRunning)app.quit();});
-  app.on('before-quit',event=>{if(stopped)return;event.preventDefault();quitting=true;stopBackend().finally(()=>app.quit());});
+  app.on('before-quit',event=>{
+    if(stopped)return;
+    event.preventDefault();
+    if(quitting)return;
+    quitting=true;
+    stopBackend().finally(()=>{stopped=true;app.quit();});
+  });
   app.whenReady().then(async()=>{
     if(process.platform==='darwin')app.dock.setIcon(path.join(assets,'icon.png'));
     syncDock();
     await startBackend();
     cleanupPreviousUpdate();
-    if(app.isPackaged)app.setLoginItemSettings({openAtLogin:preferences.startAtLogin,args:['--hidden']});
+    syncLoginItem(preferences.startAtLogin);
     protocol.handle('papertrail',async request=>{
       const requested=new URL(request.url);
       if(requested.hostname!=='app')return new Response('Not found',{status:404});

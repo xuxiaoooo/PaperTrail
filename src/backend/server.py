@@ -201,7 +201,7 @@ def state():
                 a['sync_error'] for a in result['accounts'] if a['id'] in used_accounts):
             complete_through = min(p['last_success'] for p in papers)
             result['last_checked_at'] = max(result['last_checked_at'] or '', complete_through)
-    result.update(token=TOKEN, keychain_ready=credential_store.ready(), version=os.environ.get('PAPERTRAIL_VERSION','1.2.3'), profile=PROFILE.state(),
+    result.update(token=TOKEN, keychain_ready=credential_store.ready(), version=os.environ.get('PAPERTRAIL_VERSION','1.2.4'), profile=PROFILE.state(),
                   auto_refresh=SCHEDULE.state(), sync_in_progress=SYNC_LOCK.locked())
     return result
 
@@ -485,13 +485,17 @@ def manuscript_save(body, manuscript_id=None):
     return {'ok': True, 'id': identifier, 'message': '稿件已保存'}
 
 
-def manuscript_delete(identifier):
+def manuscript_delete(identifier, expected_status=''):
     if not SYNC_LOCK.acquire(blocking=False):
         raise ValueError('正在读取稿件，请稍后再删除')
     try:
         with connect() as con:
-            if not con.execute('SELECT 1 FROM manuscripts WHERE id=?', (identifier,)).fetchone():
+            con.execute('BEGIN IMMEDIATE')
+            paper = con.execute('SELECT status FROM manuscripts WHERE id=?', (identifier,)).fetchone()
+            if not paper:
                 raise ValueError('找不到该稿件')
+            if expected_status and paper['status'] != expected_status:
+                raise ValueError('稿件状态已变化，未移除。请关闭此窗口并核对最新状态。')
             if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='notifications'").fetchone():
                 con.execute('DELETE FROM notifications WHERE manuscript_id=?', (identifier,))
             con.execute('DELETE FROM events WHERE manuscript_id=?', (identifier,))
@@ -771,7 +775,7 @@ class Handler(SimpleHTTPRequestHandler):
             elif path == '/api/manuscripts':
                 result = manuscript_save(body)
             elif re.fullmatch(r'/api/manuscripts/[^/]+/delete', path):
-                result = manuscript_delete(path.split('/')[3])
+                result = manuscript_delete(path.split('/')[3], text_field(body, 'expected_status'))
             elif path.startswith('/api/manuscripts/'):
                 result = manuscript_save(body, path.rsplit('/', 1)[1])
             elif path == '/api/refresh':

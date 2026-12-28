@@ -199,7 +199,14 @@ def normalize_status(raw, platform=''):
         return 'review'
     if 'reject' in value or 'decline' in value:
         return 'rejected'
-    if 'accept' in value:
+    # An invitation can be accepted while the manuscript is still under review.
+    if 'accept' in value and re.search(r'\b(?:reviewers?|referees?|invitations?)\b', value):
+        return 'review'
+    if re.search(r'\b(?:awaiting|pending) (?:final )?acceptance\b', value):
+        return 'decision'
+    if re.search(r'\bnot (?:yet )?accepted\b', value):
+        return 'unknown'
+    if re.search(r'\baccept(?:ed|ance)?\b', value):
         return 'accepted'
     if 'withdraw' in value:
         return 'withdrawn'

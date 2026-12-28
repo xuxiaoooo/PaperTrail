@@ -36,7 +36,8 @@ function papersView(){
     <div class="list-tools"><input id="search" aria-label="搜索稿件" placeholder="搜索期刊或稿件号" value="${esc(search)}"></div>
     ${rows.length?`<section class="paper-list" role="list" aria-label="稿件列表">
       ${rows.map(({paper,journal})=>`<article class="paper-card" role="listitem"><h2>${esc(journal?.name||'未知期刊')}</h2>
-      <div class="paper-state"><span class="status ${esc(paper.status)}">${esc(statusText(paper))}</span></div>
+      <div class="paper-state"><span class="status ${esc(paper.status)}">${esc(statusText(paper))}</span>
+        ${paper.status==='accepted'?`<button type="button" class="text-button remove-paper" data-action="remove-accepted" data-id="${esc(paper.id)}" aria-label="移除 ${esc(paper.number||paper.title)}" ${busy?'disabled':''}>移除</button>`:''}</div>
       <div class="paper-meta"><button class="text-button manuscript-number" data-action="detail" data-id="${esc(paper.id)}">${esc(paper.number||'待识别')}</button></div>
       <div class="paper-change">${paper.last_changed_at?`变化 ${esc(dateText(paper.last_changed_at))} · ${paper.change_count} 次`:'本地尚无变化'}</div></article>`).join('')}
     </section>`:`<div class="empty"><div class="empty-symbol">${icon('plus')}</div><h2>${live.manuscripts.length?'没有匹配的稿件':'还没有稿件'}</h2><p>${live.accounts.length?'添加稿件号，开始跟踪进度。':'添加期刊账号，开始跟踪进度。'}</p>
@@ -77,11 +78,13 @@ function render(){
 }
 function modal(title,content,kind='',id=''){
   if($('#modal').open)$('#modal').close();
+  const destructive=kind==='remove-accepted'||kind.startsWith('delete-');
+  const confirmText=kind==='remove-accepted'?'确认移除':destructive?'确认删除':'保存';
   $('#modal').innerHTML=`<form id="editor-form" data-kind="${esc(kind)}" data-id="${esc(id)}">
     <div class="modal-head"><h2>${esc(title)}</h2><button type="button" class="close" data-action="close" aria-label="关闭">×</button></div>
     <div class="modal-body">${content}<p id="form-error" class="error" role="alert"></p></div>
     <div class="modal-foot"><button type="button" class="button secondary" data-action="close">取消</button>
-    <button type="submit" class="button ${kind.startsWith('delete-')?'danger':'primary'}">${kind.startsWith('delete-')?'确认删除':'保存'}</button></div></form>`;
+    <button type="submit" class="button ${destructive?'danger':'primary'}">${confirmText}</button></div></form>`;
   $('#modal').showModal();
 }
 function field(name,label,value='',type='text',required=false,hint=''){
@@ -130,6 +133,13 @@ function detail(id){
       <span>${esc(labels[e.old_status]||e.old_status)} → ${esc(e.raw_status||labels[e.new_status]||e.new_status)}</span></div>`).join(''):'<p class="help">保存稿件后的状态尚未变化。</p>'}</div>
     <div class="modal-foot"><button class="button secondary" data-action="close">关闭</button><button class="button primary" data-action="edit-paper" data-id="${esc(id)}">编辑稿件</button></div>`;
   $('#modal').showModal();
+}
+function confirmRemoveAccepted(id){
+  const paper=paperFor(id);
+  if(!paper||paper.status!=='accepted')return;
+  const journal=journalFor(accountFor(paper));
+  modal('移除已录用稿件？',`<p class="remove-target">${esc(journal?.name)} · <strong>${esc(paper.number||paper.title)}</strong></p>
+    <p>将停止跟踪并删除这篇稿件及其本地变化日志。期刊账号、其他稿件和投稿网站上的记录不受影响。</p>`,'remove-accepted',id);
 }
 function confirmDelete(kind,id){
   const labels={paper:'稿件及本地变化日志',account:'账号及关联稿件',journal:'期刊及全部账号和稿件'};
@@ -200,6 +210,7 @@ document.addEventListener('click',async event=>{
     }
     else if(action==='remove-time')button.closest('[data-time]').remove();
     else if(action==='close')$('#modal').close();
+    else if(action==='remove-accepted')confirmRemoveAccepted(id);
     else if(action.startsWith('delete-'))confirmDelete(action.slice(7),id);
     else if(action==='verify')await verifyAccount(id);
     else if(action==='open-site')await openAccountSite(id);
@@ -241,7 +252,9 @@ document.addEventListener('submit',async event=>{
       if(!id&&!body.journal_id)body.platform='自动识别';
       result=await api('/api/accounts'+(id?'/'+encodeURIComponent(id):''),body);
     }else if(kind==='journal')result=await api('/api/journals/'+encodeURIComponent(id),body);
-    else if(kind.startsWith('delete-')){
+    else if(kind==='remove-accepted'){
+      result=await api('/api/manuscripts/'+encodeURIComponent(id)+'/delete',{expected_status:'accepted'});
+    }else if(kind.startsWith('delete-')){
       const group=kind.slice(7),path=group==='paper'?'manuscripts':group==='account'?'accounts':'journals';
       result=await api('/api/'+path+'/'+encodeURIComponent(id)+'/delete',{});
     }else if(kind==='settings'){

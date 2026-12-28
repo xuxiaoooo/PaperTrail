@@ -8,6 +8,14 @@ const report={target:process.platform+'-'+process.arch,packaged:Boolean(binary),
 const launch=(hidden=false)=>_electron.launch({...(binary?{executablePath:binary,args:hidden?['--hidden']:[]}:{args:[root,...(hidden?['--hidden']:[])]}),env:{...process.env,
   PAPERTRAIL_TEST_DATA_DIR:data},timeout:60000});
 let app;
+async function commandKey(keyCode){
+  // Page.keyboard sends DOM events, bypassing Electron's before-input-event.
+  await app.evaluate(({BrowserWindow},keyCode)=>{
+    const main=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==='papertrail://app/');
+    main.focus();
+    main.webContents.sendInputEvent({type:'keyDown',keyCode,modifiers:['meta']});
+  },keyCode);
+}
 async function waitForDock(visible){
   if(process.platform!=='darwin')return;
   const deadline=Date.now()+3000;
@@ -104,14 +112,16 @@ async function waitForDock(visible){
   report.checks.push('Relaunch preserves manuscript and local change history');
 
   const controller=await app.evaluate(({app})=>app.getAppPath()+'/src/desktop/main.cjs');
-  const mainClosed=page.waitForEvent('close');
-  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==='papertrail://app/').close());
+  await page.getByRole('textbox',{name:'搜索稿件'}).focus();
+  const mainClosed=page.waitForEvent('close',{timeout:10000});
+  if(process.platform==='darwin')await commandKey('W');
+  else await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==='papertrail://app/').close());
   await mainClosed;
   await waitForDock(false);
   const hidden=await app.evaluate(({BrowserWindow,app})=>({windows:BrowserWindow.getAllWindows().length,dock:process.platform==='darwin'?app.dock.isVisible():null}));
   assert.equal(hidden.windows,0);
   if(process.platform==='darwin')assert.equal(hidden.dock,false);
-  report.checks.push('Closing the main window releases its renderer and hides the Dock icon');
+  report.checks.push('Closing the main window (Command+W on Mac) releases its renderer and hides the Dock icon');
   const opened=app.waitForEvent('window');
   await app.evaluate((_,file)=>process.getBuiltinModule('module').createRequire(file)(file).toggleTrayPopup(),controller);
   const quick=await opened;
@@ -144,6 +154,32 @@ async function waitForDock(visible){
   assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().length),1);
   report.checks.push('Opening the main page restores the Dock icon and releases the popover');
 
+  assert.equal(await page.getByRole('button',{name:/^移除/}).count(),0);
+  await page.getByRole('button',{name:'添加稿件',exact:true}).first().click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByRole('textbox',{name:'稿件号'}).fill('VERIFY-2026-002');
+  await dialog.getByRole('combobox',{name:'当前状态'}).selectOption('review');
+  await dialog.getByRole('button',{name:'保存'}).click();
+  await page.getByRole('button',{name:'VERIFY-2026-002',exact:true}).click();
+  await dialog.getByRole('button',{name:'编辑稿件'}).click();
+  await dialog.getByRole('combobox',{name:'当前状态'}).selectOption('accepted');
+  await dialog.getByRole('button',{name:'保存'}).click();
+  const remove=page.getByRole('button',{name:'移除 VERIFY-2026-002'});
+  await remove.waitFor();
+  assert.equal(await page.getByRole('button',{name:/^移除/}).count(),1);
+  await page.screenshot({path:path.join(output,'accepted-manuscript.png')});
+  await remove.click();
+  await dialog.getByText('VERIFY-2026-002',{exact:true}).waitFor();
+  await dialog.getByRole('button',{name:'取消'}).click();
+  await remove.click();
+  await dialog.getByRole('button',{name:'确认移除'}).click();
+  await remove.waitFor({state:'detached'});
+  const remaining=await page.evaluate(async()=> (await fetch('/api/state')).json());
+  assert.deepEqual(remaining.manuscripts.map(p=>p.number),['VERIFY-2026-001']);
+  assert.deepEqual(remaining.events,restored.events);
+  assert.equal(remaining.accounts.length,1);
+  report.checks.push('Only accepted cards offer removal. Cancel keeps the paper, confirmation removes only its local records');
+
   await page.getByRole('button',{name:'期刊账号',exact:true}).click();
   await page.getByRole('button',{name:'编辑期刊'}).click();
   await page.getByRole('dialog').getByRole('textbox',{name:'期刊全名'}).fill('Corrected verification journal');
@@ -157,7 +193,13 @@ async function waitForDock(visible){
   assert.deepEqual([deleted.journals,deleted.accounts,deleted.manuscripts,deleted.events],[[],[],[],[]]);
   report.checks.push('Journal rename and cascade deletion remove only local records');
   assert.deepEqual(report.errors,[]);
-  await app.close();app=null;
+  if(process.platform==='darwin'){
+    const quit=app.waitForEvent('close',{timeout:15000});
+    await commandKey('Q');
+    await quit;
+    report.checks.push('Command+Q quits the application even with background operation enabled');
+  }else await app.close();
+  app=null;
   app=await launch(true);
   const deadline=Date.now()+30000;
   while(!await app.evaluate(({Menu})=>!!Menu.getApplicationMenu()?.getMenuItemById('show-main'))){

@@ -10,7 +10,7 @@
   </p>
   <img src="https://img.shields.io/badge/macOS-14%2B-252b27" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Apple_Silicon-arm64-547b68" alt="Apple Silicon arm64">
-  <img src="https://img.shields.io/badge/Release-1.2.3-547b68" alt="Release 1.2.3">
+  <img src="https://img.shields.io/badge/Release-1.2.4-547b68" alt="Release 1.2.4">
   <img src="https://img.shields.io/badge/Data-Local-547b68" alt="Local data">
   <img src="https://img.shields.io/badge/License-PolyForm_Noncommercial-8a7654" alt="PolyForm Noncommercial license">
 </div>
@@ -50,7 +50,7 @@ PaperTrail 把你添加的稿件集中在一个紧凑的竖向窗口中。每篇
 
 此前一次本机开发阶段对比中，两个稿件场景的进程 RSS 总和从 **1,227.6 MB 降至 511.2 MB，约减少 58.4%**，进程数量从 **15 个降至 5 个**。这是旧版的单机样本，不代表本版或所有设备上的占用；RSS 总和也不等于实际物理内存占用。测量方法见 [资源占用记录](docs/performance/README.md)。
 
-安装包包含 Electron、Python 和读取模块，直接使用系统已安装的 **Google Chrome**，不再下载 Firefox 或 Chromium。读取期刊网站状态仍需联网。此前本机 1.2 构建的标准 Mac DMG 为 **148 MiB**，旧版 1.1 Release 约 **545 MiB**；1.2.3 的实际大小以 Release 文件为准。
+安装包包含 Electron、Python 和读取模块，直接使用系统已安装的 **Google Chrome**，不再下载 Firefox 或 Chromium。读取期刊网站状态仍需联网。此前本机 1.2 构建的标准 Mac DMG 为 **148 MiB**，旧版 1.1 Release 约 **545 MiB**；1.2.4 的实际大小以 Release 文件为准。
 
 ### 功能
 
@@ -59,6 +59,7 @@ PaperTrail 把你添加的稿件集中在一个紧凑的竖向窗口中。每篇
 - **按稿件号跟踪**：只跟踪你主动添加的稿件，保留网站提供的原始状态文字。
 - **修订稿连续追踪**：R1/R2 等稿号变化沿用原稿件和日志，并保留历史稿号。
 - **本地变化记录**：按稿件折叠查看添加后的状态变化、变化次数及最近变化日期，不回溯网站旧历史。
+- **移除已录用稿件**。在稿件卡片上点“移除”，核对稿件号后确认。仅删除这篇稿件及其本地变化日志，保留期刊账号和网站记录。
 - **定时刷新**：按所选时区自行设置每天的刷新时间点，初始为 08:00–24:00 每小时一次，也可手动刷新。
 - **人工验证入口**：遇到网站验证时，可打开独立账号的验证窗口完成登录。
 - **打开投稿网站并登录**：在账号卡片中点击“打开投稿网站”，PaperTrail 使用该账号已保存的密码登录，并保留 Chrome 窗口供你继续操作；验证码和双重验证仍需手动完成。
@@ -85,7 +86,7 @@ MDPI SuSy 的入口与列表解析已接入；尚未使用真实 MDPI 账号完�
 - **Apple Silicon（arm64），macOS 14 或更新版本**；本次发布在 macOS 27.3 上验证。
 - 原生菜单栏入口、Retina 图标、紧凑的竖向主窗口。
 - 默认窗口约为主屏幕 **1/4 宽、2/3 高**，可调整大小。
-- 主窗口关闭后，运行中的 Dock 图标随之隐藏；可通过菜单栏重新打开。
+- 按 **⌘W** 关闭当前窗口，按 **⌘Q** 退出应用。默认关闭主窗口后仍可从菜单栏重新打开。
 - 密码交由 **macOS 钥匙串**保存；可设置登录电脑时启动。
 - 安装前需已有 Google Chrome；PaperTrail 不再额外下载浏览器。
 
@@ -96,7 +97,7 @@ MDPI SuSy 的入口与列表解析已接入；尚未使用真实 MDPI 账号完�
 3. 启动 PaperTrail，在“期刊账号”中添加期刊网址及账号。
 4. 添加稿件号，完成网站验证后刷新，即可开始跟踪。
 
-从 1.1 升级时需先手动安装 1.2.3；从 1.2 可在“设置与数据”中使用“检查并安装更新”。从旧版切换到 Chrome 后，个别网站可能要求重新登录。
+从 1.1 升级时需先手动安装 1.2.4；从 1.2 可在“设置与数据”中使用“检查并安装更新”。从旧版切换到 Chrome 后，个别网站可能要求重新登录。
 
 **当前发行包使用本地签名，尚未经过 Apple 公证。** macOS 首次打开可能提示开发者验证；相关机制及手动处理方式见 [Apple 官方说明](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)。Release 同时提供 SHA-256 校验文件和完整源码。
 
@@ -123,7 +124,7 @@ Click the macOS menu bar icon to see every tracked manuscript. Refresh from the 
 
 A previous local development comparison with two tracked manuscripts recorded total process RSS falling from **1,227.6 MB to 511.2 MB, about 58.4%**, and the process count from **15 to 5**. This was a sample of an older version, not a guarantee for this release or all devices. Summed RSS is not physical memory footprint. See [resource measurements](docs/performance/README.md) for the method.
 
-The installer includes Electron, Python and the reader module. It uses the installed **Google Chrome** and does not download a second browser. Checking publisher websites still requires an internet connection. A local 1.2 standard Mac build was **148 MiB**, versus about **545 MiB** for the 1.1 Release; see the 1.2.3 Release for its actual file size.
+The installer includes Electron, Python and the reader module. It uses the installed **Google Chrome** and does not download a second browser. Checking publisher websites still requires an internet connection. A local 1.2 standard Mac build was **148 MiB**, versus about **545 MiB** for the 1.1 Release; see the 1.2.4 Release for its actual file size.
 
 ### Features
 
@@ -131,6 +132,7 @@ The installer includes Electron, Python and the reader module. It uses the insta
 
 - **Track revisions continuously.** R1/R2 manuscript numbers keep the original manuscript and history, with earlier numbers retained.
 - **Keep a local trail.** Expand history by manuscript to see subsequent changes, counts and dates; existing publisher history is not imported.
+- **Remove accepted manuscripts.** Click **移除** on the card and confirm the manuscript number. This deletes only that manuscript and its history on this Mac. Your account and the journal's records stay intact.
 - **Custom refresh times.** Choose daily times in the selected timezone; the initial schedule checks hourly from 08:00 through 24:00. Manual refresh remains available.
 - **Handle verification.** Open the relevant account's verification window when the website requires it.
 - **Open a submission site signed in.** Use the button on an account card to sign in with its saved password and keep the Chrome window open for further work. Complete any CAPTCHA or two-factor check in the window.
@@ -157,7 +159,7 @@ MDPI SuSy entry and list parsing are implemented but have not yet been validated
 - **Apple Silicon (arm64), macOS 14 or later.** This release was tested on macOS 27.3.
 - Native menu bar access, Retina icons and a compact portrait window.
 - Default window size is approximately **one quarter of screen width and two thirds of screen height**; it is resizable.
-- Dock visibility follows the main window; reopen it from the menu bar.
+- Press **⌘W** to close the current window or **⌘Q** to quit. By default, you can reopen the main window from the menu bar.
 - Passwords are stored in **macOS Keychain**, with optional launch at login.
 - Google Chrome must already be installed; PaperTrail does not download another browser.
 
@@ -168,7 +170,7 @@ MDPI SuSy entry and list parsing are implemented but have not yet been validated
 3. Open PaperTrail and add a journal URL and account under **期刊账号** (Journal accounts).
 4. Add a manuscript number, complete any website verification, and refresh.
 
-To upgrade from 1.1, install 1.2.3 manually once. Version 1.2 can use **检查并安装更新** in Settings. Some sites may ask you to sign in again after switching to Chrome.
+To upgrade from 1.1, install 1.2.4 manually once. Version 1.2 can use **检查并安装更新** in Settings. Some sites may ask you to sign in again after switching to Chrome.
 
 **The current distribution is locally signed and is not Apple-notarized.** macOS may show a developer-verification notice on first launch. See [Apple's guidance](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac) for how the system handles these apps. SHA-256 checksums and complete source are provided with the release.
 

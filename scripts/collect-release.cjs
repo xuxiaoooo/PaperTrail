@@ -25,7 +25,7 @@ async function main(){
  const downloads=Object.fromEntries(artifacts.map(item=>
   [item.target,`https://github.com/xuxiaoooo/PaperTrail/releases/download/v${require('../package.json').version}/${path.basename(item.file)}`]));
  fs.writeFileSync(path.join(release,'updates.json'),JSON.stringify({format:'papertrail-updates-v1',version,
-  notes:`PaperTrail ${version} 修复了 Editorial Manager 登录时的弹窗和折叠表单问题，并延长 ScholarOne 慢速页面的等待时间。`,downloads},null,2)+'\n');
+  notes:`PaperTrail ${version} 支持 ⌘W 关闭窗口、⌘Q 退出应用，并可从卡片移除已录用稿件及其本地变化日志。`,downloads},null,2)+'\n');
  console.log(JSON.stringify(artifacts,null,2));
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

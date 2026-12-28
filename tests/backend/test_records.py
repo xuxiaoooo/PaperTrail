@@ -16,6 +16,34 @@ class RecordsTest(unittest.TestCase):
         self.assertEqual(normalize('Pending minor revisions', 'MDPI SuSy'), 'revision')
         self.assertEqual(normalize('Author proofreading', 'MDPI SuSy'), 'accepted')
 
+    def test_only_manuscript_acceptance_enables_removal(self):
+        normalize = self.app.portal_sync.normalize_status
+        for status in ('Accept', 'Accepted', 'Accept (30-Apr-2026)', 'Accepted for publication'):
+            self.assertEqual(normalize(status), 'accepted')
+        for status in ('Reviewer Accepted Invitation', 'Awaiting Reviewer Acceptance',
+                       'Pending acceptance', 'Not Accepted', 'Unacceptable'):
+            self.assertNotEqual(normalize(status), 'accepted')
+
+    def test_remove_accepted_rechecks_status_and_only_removes_the_selected_paper(self):
+        account = self.account('accepted-example')
+        other = self.app.manuscript_save(self.paper(account, 'KEEP-1', status='review'))['id']
+        paper = self.app.manuscript_save(self.paper(account, 'REMOVE-1', status='accepted'))['id']
+        self.app.manuscript_save(self.paper(account, 'REMOVE-1', status='revision'), paper)
+        with self.assertRaisesRegex(ValueError, '状态已变化'):
+            self.app.manuscript_delete(paper, expected_status='accepted')
+        self.assertEqual(len(self.app.state()['events']), 3)
+        self.app.manuscript_save(self.paper(account, 'REMOVE-1', status='accepted'), paper)
+        with self.app.SYNC_LOCK, self.assertRaisesRegex(ValueError, '正在读取'):
+            self.app.manuscript_delete(paper, expected_status='accepted')
+        self.app.manuscript_delete(paper, expected_status='accepted')
+        state = self.app.state()
+        self.assertEqual([a['id'] for a in state['accounts']], [account])
+        self.assertEqual([p['id'] for p in state['manuscripts']], [other])
+        self.assertEqual([e['manuscript_id'] for e in state['events']], [other])
+        self.assertEqual([p['id'] for p in self.app.overview()['manuscripts']], [other])
+        self.app.manuscript_delete(other)
+        self.assertEqual(self.app.state()['manuscripts'], [])
+
     def test_tray_overview_contains_all_papers_without_account_or_history_details(self):
         account=self.account('private-account-name')
         self.app.manuscript_save(self.paper(account,'QUICK-01',status='review',raw_status='Under Review'))
