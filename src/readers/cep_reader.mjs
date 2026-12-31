@@ -1,10 +1,12 @@
 // Editorial Manager author queues using the journal's ORCID login option.
+import {openPortal,portalFailure} from './portal_navigation.mjs';
 import {mkdir, chmod, readFile, writeFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {submitOrcidCredentials} from './orcid_login.mjs';
 import {isEditorialManagerUrl} from './portal_urls.mjs';
 import {readEditorialManagerTable,expandEditorialManagerPage} from './editorial_manager_rows.mjs';
 import {matchesTracked} from './manuscript_identity.mjs';
+import {restoreSessionCookies} from './reader_context.mjs';
 import {chromeLaunchOptions} from './browser_launch.mjs';
 
 let requestText = '';
@@ -23,25 +25,25 @@ try {
       input.login_method !== 'orcid') throw new Error('unsupported_journal');
   const {chromium} = await import(pathToFileURL(input.browser_module).href);
   await mkdir(input.profile_dir, {recursive:true, mode:0o700});
-  if(process.platform!=='win32') await chmod(input.profile_dir, 0o700);
+  await chmod(input.profile_dir, 0o700);
   context = await chromium.launchPersistentContext(input.profile_dir, chromeLaunchOptions({
-    headless:input.interactive !== true, viewport:{width:1280,height:900}, timeout:30000
-  }));
+    viewport:{width:1280,height:900}, timeout:30000
+  },input));
   // Preserve session cookies across browser restarts. Passwords remain in the keychain.
   const sessionFile = input.profile_dir + '/session-state.json';
   let savedSession = false;
   for(const file of [sessionFile,input.legacy_session_dir&&input.legacy_session_dir+'/session-state.json'].filter(Boolean)){
     try{
       const state=JSON.parse(await readFile(file,'utf8'));
-      if(state.cookies?.length){await context.addCookies(state.cookies);savedSession=true;}
+      savedSession=await restoreSessionCookies(context,state?.cookies);
       break;
-    }catch(error){if(error.code!=='ENOENT')throw error;}
+    }catch(error){if(error instanceof SyntaxError)break;if(error.code!=='ENOENT')throw error;}
   }
   page = context.pages()[0] || await context.newPage();
   page.setDefaultTimeout(20000);
   page.setDefaultNavigationTimeout(40000);
   stage = 'login';
-  await page.goto(input.login_url, {waitUntil:'load'});
+  await openPortal(page,input.login_url,input,'load');
   const content = () => page.frameLocator('iframe#content');
   const logout = page.locator('#logoutLink');
   await Promise.race([
@@ -79,7 +81,7 @@ try {
   await page.locator('#MainMenu').click();
   await content().getByRole('heading',{name:'Author Main Menu',exact:true}).first().waitFor({state:'visible'});
   await writeFile(sessionFile, JSON.stringify(await context.storageState()), {mode:0o600});
-  if(process.platform!=='win32') await chmod(sessionFile, 0o600);
+  await chmod(sessionFile, 0o600);
   const collected = new Map();
   if(!input.connect_only) {
     const queueNames = ['Submissions Needing Revision','Incomplete Revisions',
@@ -105,9 +107,9 @@ try {
   }
   process.stdout.write(JSON.stringify({ok:true,rows:[...collected.values()]})+'\n');
 } catch(error) {
-  let code = stage === 'browser' ? 'browser_unavailable' : ['login','orcid'].includes(stage) ? 'sso_login_required' : 'read_incomplete';
+  let code = portalFailure(error,input) || (stage === 'browser' ? 'browser_unavailable' : ['login','orcid'].includes(stage) ? 'sso_login_required' : 'read_incomplete');
   if(['unsupported_journal','unrecognized_table','sso_login_required','orcid_login_incomplete','orcid_authorization_required','orcid_login_unavailable'].includes(error.message)) code = error.message;
-  if(page) {
+  if (page && !page.isClosed()) {
     const diagnostic = {stage,error:error.name,title:await page.title().catch(()=> '')};
     if(['author','read'].includes(stage)) {
       diagnostic.message=String(error.message).split('\n')[0];

@@ -1,22 +1,23 @@
+import {openPortal,portalFailure} from './portal_navigation.mjs';
 import {openReaderContext,closeReaderContext} from './reader_context.mjs';
 import {isMdpiSusyUrl} from './portal_urls.mjs';
 import {readMdpiPage} from './mdpi_rows.mjs';
 import {runReader} from './reader_worker.mjs';
 import {matchesTracked} from './manuscript_identity.mjs';
 
-let context, page;
+let context;
 const trustedLogin = value => {
   try {const url=new URL(value);return url.protocol==='https:' && ['login.mdpi.com','susy.mdpi.com'].includes(url.hostname);} catch {return false;}
 };
 
 async function read(input) {
-  let stage='browser', responseStatus=0;
+  let page, stage = 'browser', responseStatus=0;
   try {
     if (!isMdpiSusyUrl(input.login_url) || input.login_method !== 'password') throw new Error('unsupported_journal');
     if (!context) {
-      context=await openReaderContext(input,{headless:input.interactive!==true,
+      context=await openReaderContext(input,{
         chromiumSandbox:true,viewport:{width:1280,height:900},timeout:30000});
-      context.on('close',()=>{context=undefined;page=undefined;});
+      context.on('close',()=>{context=undefined;});
     }
     page=context.pages()[0] || await context.newPage();
     page.setDefaultTimeout(15000);
@@ -25,7 +26,7 @@ async function read(input) {
     const dashboard='https://susy.mdpi.com/user/manuscripts/status';
     const current=new URL(page.url());
     if (current.origin!=='https://susy.mdpi.com' || !current.pathname.startsWith('/user/manuscripts/')) {
-      const response=await page.goto(dashboard,{waitUntil:'domcontentloaded'});
+      const response=await openPortal(page,dashboard,input);
       responseStatus=response?.status() || 0;
     }
     const deadline=Date.now()+(input.interactive?240000:75000);
@@ -58,7 +59,7 @@ async function read(input) {
     }
     if (!authenticated) throw new Error(sawChallenge?'verification_required':'login_incomplete');
     if (!page.url().includes('/status')) {
-      const response=await page.goto(dashboard,{waitUntil:'domcontentloaded'});
+      const response=await openPortal(page,dashboard,input);
       if([202,403,429].includes(response?.status()))throw new Error('verification_required');
     }
     input.password='';
@@ -76,8 +77,8 @@ async function read(input) {
       throw new Error('unrecognized_table');
     process.stdout.write(JSON.stringify({ok:true,rows:[...found.values()]})+'\n');
   } catch (error) {
-    const code=['unsupported_journal','verification_required','login_incomplete','unrecognized_table','credentials_rejected'].includes(error.message)
-      ? error.message : stage==='browser'?'browser_unavailable':stage==='read'?'read_incomplete':'login_incomplete';
+    const code=portalFailure(error,input) || (['unsupported_journal','verification_required','login_incomplete','unrecognized_table','credentials_rejected'].includes(error.message)
+      ? error.message : stage==='browser'?'browser_unavailable':stage==='read'?'read_incomplete':'login_incomplete');
     process.stdout.write(JSON.stringify({ok:false,code})+'\n');
     if (!input.keep_browser) process.exitCode=1;
   } finally {

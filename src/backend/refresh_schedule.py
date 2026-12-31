@@ -1,6 +1,7 @@
 """Daily refresh scheduling owned by the local PaperTrail service."""
 import json
 import re
+import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -52,12 +53,18 @@ class RefreshSchedule:
             con.execute('''INSERT OR IGNORE INTO refresh_schedule(id,enabled,times,next_run_at)
                 VALUES(1,1,?,?)''',
                 (json.dumps(DEFAULT_TIMES), next_run_after(self.clock(), DEFAULT_TIMES, self.zone())))
-            row = con.execute('SELECT times,enabled FROM refresh_schedule WHERE id=1').fetchone()
+            row = con.execute('SELECT times,enabled,next_run_at FROM refresh_schedule WHERE id=1').fetchone()
             try:
-                times = validate_times(json.loads(row['times']))
+                saved = json.loads(row['times'])
+                times = validate_times(saved)
             except (ValueError, TypeError):
-                times = DEFAULT_TIMES
-            if times != json.loads(row['times']):
+                saved, times = None, DEFAULT_TIMES
+            try:
+                valid_slot = (datetime.fromisoformat(row['next_run_at']).tzinfo is not None
+                              if row['enabled'] else row['next_run_at'] is None)
+            except (TypeError, ValueError):
+                valid_slot = False
+            if times != saved or not valid_slot:
                 con.execute('UPDATE refresh_schedule SET times=?,next_run_at=? WHERE id=1',
                     (json.dumps(times), next_run_after(self.clock(), times, self.zone())
                      if row['enabled'] else None))
@@ -68,7 +75,10 @@ class RefreshSchedule:
         row.pop('id')
         row['enabled'] = bool(row['enabled'])
         row['times'] = json.loads(row['times'])
-        row['last_result'] = json.loads(row['last_result'])
+        try:
+            row['last_result'] = json.loads(row['last_result'])
+        except (ValueError, TypeError):
+            row['last_result'] = {}
         row.update(timezone=str(self.zone()), running=self.running.is_set())
         return row
 
@@ -120,14 +130,21 @@ class RefreshSchedule:
                     con.execute('''UPDATE refresh_schedule SET last_finished_at=?,last_result=?,last_error=?
                         WHERE id=1''', (self.clock().astimezone(self.zone()).isoformat(timespec='seconds'),
                                        json.dumps(result, ensure_ascii=False), error))
-                self.running.clear()
             return True
         finally:
+            self.running.clear()
             self.sync_lock.release()
 
     def start(self):
         def loop():
             while not self.stop.is_set():
-                self.tick()
+                try:
+                    self.tick()
+                except sqlite3.OperationalError:
+                    # A temporary database lock must not terminate the schedule.
+                    # Slots are claimed transactionally before any website read.
+                    pass
                 self.stop.wait(5)
-        threading.Thread(target=loop, name='papertrail-auto-refresh', daemon=True).start()
+        thread = threading.Thread(target=loop, name='papertrail-auto-refresh', daemon=True)
+        thread.start()
+        return thread

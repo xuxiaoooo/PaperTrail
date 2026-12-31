@@ -34,7 +34,7 @@ export async function ensureEditorialManagerLogin(page, input, {
   let deadline = Date.now() + timeout, submitted = false, openedLogin = false, credentialsRejected = false;
   try {
     while (Date.now() < deadline) {
-      if (page.isClosed()) throw new Error('login_incomplete');
+      if (page.isClosed()) throw new Error('window_closed');
       await dismissFrameCookies(page);
       const frames = page.frames();
       for (const frame of frames) {

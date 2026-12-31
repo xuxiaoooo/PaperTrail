@@ -26,7 +26,7 @@ for(const key of ['w','q']){
     assert.equal(main(key,modifiers),false);
   }
   assert.equal(main(key,{isAutoRepeat:true}),true);
-  assert.equal(makeWindow('other','win32')(key),false);
+  assert.equal(makeWindow('other','linux')(key),false);
 }
 assert.equal(main('c'),false);
 assert.deepEqual(actions,[]);

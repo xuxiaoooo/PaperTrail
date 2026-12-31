@@ -20,7 +20,5 @@ try{
   assert.equal(dataPath({appData:root}),migrated);
   assert.equal(fs.readFileSync(path.join(migrated,'papertrail.sqlite3'),'utf8'),'newer records');
   assert.equal(dataPath({appData:root,override:'/isolated-test-data'}),'/isolated-test-data');
-  const windows=path.join(root,'windows');
-  assert.equal(dataPath({appData:root,localAppData:windows,platform:'win32'}),path.join(windows,'PaperTrail'));
   console.log('Data migration preserves records, settings and login sessions; relaunch never replaces new records');
 }finally{fs.rmSync(root,{recursive:true,force:true});}

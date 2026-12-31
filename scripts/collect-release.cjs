@@ -25,7 +25,7 @@ async function main(){
  const downloads=Object.fromEntries(artifacts.map(item=>
   [item.target,`https://github.com/xuxiaoooo/PaperTrail/releases/download/v${require('../package.json').version}/${path.basename(item.file)}`]));
  fs.writeFileSync(path.join(release,'updates.json'),JSON.stringify({format:'papertrail-updates-v1',version,
-  notes:`PaperTrail ${version} 支持 ⌘W 关闭窗口、⌘Q 退出应用，并可从卡片移除已录用稿件及其本地变化日志。`,downloads},null,2)+'\n');
+  notes:`PaperTrail ${version} 刷新时隐藏浏览器窗口，保留暂时没有稿件的账号，改善断线重连与人工验证。`,downloads},null,2)+'\n');
  console.log(JSON.stringify(artifacts,null,2));
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

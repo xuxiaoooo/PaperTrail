@@ -5,7 +5,7 @@ import tempfile
 import threading
 import unittest
 from datetime import datetime
-from refresh_schedule import BEIJING, RefreshSchedule
+from refresh_schedule import BEIJING, DEFAULT_TIMES, RefreshSchedule
 
 
 class RefreshScheduleTest(unittest.TestCase):
@@ -33,6 +33,29 @@ class RefreshScheduleTest(unittest.TestCase):
 
     def create_scheduler(self):
         return RefreshSchedule(self.connect, self.refresh, self.lock, lambda: self.moment)
+
+    def test_startup_repairs_bad_schedule_without_resetting_valid_user_times(self):
+        for times, expected in [('broken', DEFAULT_TIMES), ('["11:00"]', ['11:00'])]:
+            with self.connect() as con:
+                con.execute("UPDATE refresh_schedule SET times=?,next_run_at=NULL,last_result='{'", (times,))
+            self.scheduler.initialize()
+            state = self.scheduler.state()
+            self.assertEqual(state['times'], expected)
+            self.assertIsNotNone(state['next_run_at'])
+            self.assertEqual(state['last_result'], {})
+
+    def test_transient_database_lock_does_not_stop_scheduled_reads(self):
+        from unittest.mock import Mock
+        self.moment = self.moment.replace(hour=10, minute=0)
+        def temporary_lock():
+            self.scheduler.connect = self.connect
+            raise sqlite3.OperationalError('locked')
+        self.scheduler.connect = temporary_lock
+        self.scheduler.stop = Mock()
+        self.scheduler.stop.is_set.side_effect = [False, False, True]
+        self.scheduler.start().join(2)
+        self.assertEqual(self.calls, [self.moment])
+        self.assertFalse(self.scheduler.running.is_set())
 
     def test_hourly_window_is_persistent_and_executes_once(self):
         self.assertFalse(self.scheduler.tick())

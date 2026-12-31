@@ -44,6 +44,123 @@ class RecordsTest(unittest.TestCase):
         self.app.manuscript_delete(other)
         self.assertEqual(self.app.state()['manuscripts'], [])
 
+    def test_missing_accepted_paper_is_not_an_account_error_and_account_is_reusable(self):
+        account = self.account('keep-account')
+        paper = self.app.manuscript_save(self.paper(account, 'ACCEPT-1', status='accepted'))['id']
+        before = self.app.state()
+        with patch.object(self.app.portal_sync, 'read_account', return_value=[]) as reader:
+            result = self.app.refresh({'scheduled':True})
+            self.assertEqual((result['checked'], result['updated'], result['unmatched'], result['issues']),
+                             (0, 0, 1, []))
+            state = self.app.state()
+            self.assertEqual(state['events'], before['events'])
+            self.assertEqual(state['manuscripts'][0]['status'], 'accepted')
+            self.assertTrue(state['manuscripts'][0]['not_in_list'])
+            self.assertIsNone(state['manuscripts'][0]['last_success'])
+            self.assertIsNone(state['last_checked_at'])
+            self.assertEqual(state['accounts'][0]['sync_error'], '')
+            self.assertEqual(self.app.overview()['issue_count'], 0)
+            self.app.manuscript_delete(paper, expected_status='accepted')
+            self.assertEqual(self.app.refresh({'scheduled':True})['issues'], [])
+            reader.assert_called_once()
+        self.assertEqual(self.app.state()['accounts'][0]['id'], account)
+        self.app.manuscript_save(self.paper(account, 'NEW-2'))
+        with patch.object(self.app.portal_sync, 'read_account',
+                          return_value=[dict(number='NEW-2', raw_status='Under Review')]):
+            self.assertEqual(self.app.refresh({})['checked'], 1)
+        self.assertEqual(self.app.state()['manuscripts'][0]['status'], 'review')
+
+    def test_missing_paper_does_not_mask_an_ambiguous_match_and_recovers_separately(self):
+        account = self.account('mixed-matches')
+        self.app.manuscript_save(self.paper(account, '', title_en='Same Title'))
+        other = self.app.manuscript_save(self.paper(account, 'HIDDEN-1'))['id']
+        rows = [dict(number=n, title_en='Same Title', raw_status='Under Review') for n in ('TEST-1','TEST-2')]
+        with patch.object(self.app.portal_sync, 'read_account', return_value=rows):
+            result = self.app.refresh({})
+        self.assertEqual(result['unmatched'], 1)
+        self.assertIn('同名', result['issues'][0]['message'])
+        self.assertEqual(self.app.overview()['issue_count'], 1)
+        with patch.object(self.app.portal_sync, 'read_account', return_value=rows[:1]):
+            result = self.app.refresh({})
+        self.assertEqual((result['checked'],result['unmatched'],result['issues']), (1,1,[]))
+        self.assertIsNone(self.app.state()['last_checked_at'])
+        self.assertEqual(self.app.overview()['issue_count'], 0)
+        with patch.object(self.app.portal_sync, 'read_account',
+                          return_value=[dict(number='HIDDEN-1',raw_status='Under Review')]):
+            self.assertEqual(self.app.refresh({'manuscript_id':other})['checked'], 1)
+        self.assertFalse(any(p['not_in_list'] for p in self.app.state()['manuscripts']))
+
+    def test_upgrade_clears_legacy_missing_errors_only(self):
+        idle, mixed, failed, verification = [self.account(f'legacy-{i}') for i in range(4)]
+        missing = '未找到已添加的稿件，请核对稿件号和投稿账号'
+        warning = '1 项网站日期暂未识别；可识别的稿件信息已同步'
+        with self.app.connect() as con:
+            con.execute('ALTER TABLE manuscripts DROP COLUMN not_in_list')
+            con.execute('ALTER TABLE account_sync DROP COLUMN requires_action')
+            con.executemany('INSERT INTO account_sync(account_id,error) VALUES(?,?)',
+                            [(idle,missing), (mixed,missing+'；'+warning), (failed,'登录失败'),
+                             (verification,'网站要求人工验证')])
+        self.app.initialize()
+        errors = {a['id']:(a['sync_error'],a['requires_action']) for a in self.app.state()['accounts']}
+        self.assertEqual(errors, {idle:('',False),mixed:(warning,False),failed:('登录失败',False),
+                                  verification:('网站要求人工验证',True)})
+
+    def test_verification_resumes_scheduled_reads_and_updates_only_the_selected_account(self):
+        account = self.account('verify-and-sync')
+        self.app.manuscript_save(self.paper(account, 'VERIFY-1'))
+        challenge = self.app.portal_sync.PortalError('网站要求人工验证', 'verification_required')
+        with patch.object(self.app.portal_sync, 'read_account', side_effect=challenge):
+            self.assertEqual(len(self.app.refresh({})['issues']), 1)
+        self.assertTrue(self.app.state()['accounts'][0]['requires_action'])
+        cancelled = self.app.portal_sync.PortalError('窗口已关闭', 'window_closed')
+        with patch.object(self.app.portal_sync, 'read_account', side_effect=cancelled):
+            result = self.app.refresh({'interactive':True,'account_id':account})
+            self.assertEqual(result['issues'][0]['message'], '窗口已关闭')
+        self.assertEqual(self.app.state()['accounts'][0]['sync_error'], str(challenge))
+        row = dict(number='VERIFY-1', raw_status='Accepted')
+        with patch.object(self.app.portal_sync, 'read_account', return_value=[row]) as reader:
+            self.assertEqual(self.app.refresh({'scheduled':True})['checked'], 0)
+            reader.assert_not_called()
+            other = self.account('other-login')
+            self.app.manuscript_save(self.paper(other, 'VERIFY-2'))
+            self.assertEqual(self.app.refresh({'interactive':True,'account_id':account})['checked'], 1)
+            reader.assert_called_once()
+            self.assertEqual(reader.call_args.args[0]['id'], account)
+            self.assertTrue(reader.call_args.kwargs['interactive'])
+            self.assertEqual(self.app.refresh({'scheduled':True,'account_id':account})['checked'], 1)
+            self.assertFalse(reader.call_args.kwargs.get('interactive'))
+        state = self.app.state()
+        self.assertEqual(next(m for m in state['manuscripts'] if m['account_id']==account)['status'], 'accepted')
+        accounts = {a['id']:a for a in state['accounts']}
+        self.assertTrue(accounts[account]['last_authenticated_at'])
+        self.assertIsNone(accounts[other]['last_authenticated_at'])
+        self.assertEqual(accounts[account]['sync_error'], '')
+
+    def test_editing_credentials_does_not_reuse_previous_login(self):
+        account = self.account('old-name')
+        self.app.manuscript_save(self.paper(account, 'LOGIN-1'))
+        rejected = self.app.portal_sync.PortalError('密码错误', 'credentials_rejected')
+        with patch.object(self.app.portal_sync, 'read_account', side_effect=rejected) as reader:
+            for _ in range(2):
+                self.assertEqual(self.app.refresh({'scheduled':True})['issues'][0]['message'], '密码错误')
+            reader.assert_called_once()
+        with self.app.connect() as con:
+            con.execute('UPDATE accounts SET has_password=1,last_authenticated_at=? WHERE id=?',
+                        (self.app.now(),account))
+        with patch.object(self.app, 'save_password',return_value=True):
+            self.app.account_save(dict(username='old-name',password='replacement'),account)
+        self.assertEqual(self.app.state()['accounts'][0]['sync_error'],'')
+        with patch.object(self.app.portal_sync, 'read_account', return_value=[]) as reader:
+            self.assertEqual(self.app.refresh({'scheduled':True})['issues'], [])
+            reader.assert_called_once()
+        with self.app.SYNC_LOCK, self.assertRaisesRegex(ValueError, '正在读取'):
+            self.app.account_save(dict(username='new-name'),account)
+        self.app.account_save(dict(username='new-name'),account)
+        updated = self.app.state()['accounts'][0]
+        self.assertFalse(updated['has_password'])
+        self.assertIsNone(updated['last_authenticated_at'])
+        self.assertEqual(updated['label'],'new-name')
+
     def test_tray_overview_contains_all_papers_without_account_or_history_details(self):
         account=self.account('private-account-name')
         self.app.manuscript_save(self.paper(account,'QUICK-01',status='review',raw_status='Under Review'))
@@ -342,6 +459,15 @@ class RecordsTest(unittest.TestCase):
         self.assertTrue(payload['profile_dir'].endswith(identifier+'-chrome-site'))
         self.assertTrue(payload['legacy_session_dir'].endswith(identifier+'-chrome'))
         self.assertTrue(self.app.state()['accounts'][0]['last_authenticated_at'])
+        with patch.object(self.app,'save_password',return_value=True):
+            self.app.account_save(dict(username='new-author@example.test', password='new-secret'),identifier)
+        generation = self.app.state()['accounts'][0]['session_generation']
+        self.assertTrue(generation)
+        with patch.object(self.app.portal_sync.credential_store,'get',return_value='new-secret'), \
+                patch.object(self.app.portal_sync,'open_site_with_browser',side_effect=opening):
+            self.app.connect_account({'account_id':identifier,'open_site':True})
+        self.assertEqual(Path(captured['profile_dir']).name,identifier+'-chrome-'+generation+'-site')
+        self.assertEqual(Path(captured['legacy_session_dir']).name,identifier+'-chrome-'+generation)
 
     def test_em_successful_verification_clears_previous_login_error_without_papers(self):
         account = self.app.account_save(dict(username='fixture-em-author',
@@ -911,7 +1037,10 @@ class RecordsTest(unittest.TestCase):
             con.execute('INSERT INTO account_sync(account_id) VALUES(?)', (selected,))
             con.execute('UPDATE accounts SET has_password=1 WHERE id=?', (selected,))
         profiles = self.app.DATA / 'browser-profiles'
+        generation = '-' + str(self.app.uuid4())
         names = [selected, selected+'-site', selected+'-firefox', selected+'-chrome',
+                 selected+generation, selected+generation+'-site', selected+'-chrome'+generation,
+                 selected+'-firefox'+generation, selected+'-chrome'+generation+'-site',
                  selected+'-chrome-site', selected+'-orcid-firefox-generation',
                  selected+'-orcid-chrome-generation', selected+'-orcid-chrome-generation-site',
                  selected+'-elsevier-firefox', selected+'-elsevier-chrome',
@@ -921,7 +1050,7 @@ class RecordsTest(unittest.TestCase):
         with patch.object(self.app.credential_store, 'delete') as credentials, patch.object(self.app, 'close_profile') as close:
             self.app.delete_records('account', selected)
             credentials.assert_called_once_with(selected)
-            self.assertEqual(close.call_count, 11)
+            self.assertEqual(close.call_count, len(names)-2)
         data = self.app.state()
         self.assertEqual([a['id'] for a in data['accounts']], [other])
         self.assertEqual([p['id'] for p in data['manuscripts']], [kept])

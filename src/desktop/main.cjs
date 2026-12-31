@@ -13,19 +13,20 @@ const {bindWindowShortcuts}=require('./window-shortcuts.cjs');
 
 protocol.registerSchemesAsPrivileged([{scheme:'papertrail',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
 const project = path.resolve(__dirname,'../..');
-const target = process.platform==='darwin'?'macos-arm64':'windows-x64';
+const target = 'macos-arm64';
 const resources = app.isPackaged?process.resourcesPath:project;
 const runtime = app.isPackaged?path.join(resources,'runtime'):path.join(project,'build/runtime',target);
 const source = app.isPackaged?path.join(resources,'src'):path.join(project,'src');
 const assets = app.isPackaged?path.join(resources,'assets'):path.join(project,'assets');
-const dataPath=resolveDataPath({appData:app.getPath('appData'),localAppData:process.env.LOCALAPPDATA,
+const dataPath=resolveDataPath({appData:app.getPath('appData'),
   override:process.env.PAPERTRAIL_TEST_DATA_DIR});
 app.setPath('userData',dataPath);
 app.setName(brand.name);
-if(process.platform==='win32') app.setAppUserModelId(brand.appId);
 const singleInstance = app.requestSingleInstanceLock();
 let window, popup, tray, backend, backendBase, quitting=false, stopped=false, mainClosing=false, trayTimer, trayRefresh, lastWindowBounds;
-let restartCount=0;
+let restartTimer, resetTimer, restartCount=0;
+const restartDelays=[400,1200,3000];
+const disconnected='后台连接中断，请稍后重试。已保存的稿件仍在本机。';
 let updateInProgress=false;
 const token=crypto.randomBytes(32).toString('base64url');
 const configPath=path.join(dataPath,'desktop-settings.json');
@@ -55,7 +56,7 @@ function cleanupPreviousUpdate(){
     }catch(error){log('update cleanup: '+error.message);}
   },60000).unref();
 }
-function syncDock(){if(process.platform==='darwin')app.setActivationPolicy(
+function syncDock(){app.setActivationPolicy(
   window&&!window.isDestroyed()&&window.isVisible()?'regular':'accessory');}
 function closePopup(){clearInterval(trayTimer);trayTimer=null;if(popup&&!popup.isDestroyed())popup.destroy();popup=null;}
 async function showWindow(){
@@ -68,11 +69,32 @@ async function api(endpoint,body,timeout=30000){
   if(!backendBase)throw new Error('后台尚未就绪，请稍候');
   const response=await fetch(backendBase+endpoint,{method:body===undefined?'GET':'POST',
     headers:{'X-PaperTrail-Token':token,'Content-Type':'application/json'},
-    body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
+    body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(timeout)}).catch(error=>{
+      throw new Error(error.name==='TimeoutError'?'操作超时，请稍后检查刷新结果':disconnected);
+    });
   const value=await response.json();if(!response.ok)throw new Error(value.error||'操作未完成');return value;
 }
+function scheduleRestart(){
+  clearTimeout(resetTimer);
+  if(quitting||restartTimer)return;
+  if(restartCount>=restartDelays.length){
+    dialog.showErrorBox('后台无法恢复','请退出并重新打开 PaperTrail。已保存的稿件仍在本机。');
+    return;
+  }
+  restartTimer=setTimeout(async()=>{
+    restartTimer=null;
+    if(quitting)return;
+    try{await startBackend();}
+    catch(error){log('restart: '+error.message);scheduleRestart();return;}
+    if(quitting)return;
+    resetTimer=setTimeout(()=>{restartCount=0;},60000);
+    // Update the current view without losing drafts or replaying a failed POST.
+    window?.webContents.send('desktop:action','reload');
+    if(popup)updateTray().catch(()=>{});
+  },restartDelays[restartCount++]);
+}
 function startBackend(){return new Promise((resolve,reject)=>{
-  const python=process.platform==='darwin'?path.join(runtime,'python/bin/python3'):path.join(runtime,'python/python.exe');
+  const python=path.join(runtime,'python/bin/python3');
   const node=process.execPath;
   if(!fs.existsSync(python))return reject(new Error('运行组件缺失，请重新安装完整安装包。'));
   const env={...process.env,PAPERTRAIL_DATA_DIR:dataPath,PAPERTRAIL_SESSION_TOKEN:token,
@@ -84,27 +106,30 @@ function startBackend(){return new Promise((resolve,reject)=>{
     PYTHONUTF8:'1',PYTHONUNBUFFERED:'1',PYTHONDONTWRITEBYTECODE:'1',ELECTRON_RUN_AS_NODE:'1'};
   delete env.PYTHONHOME;delete env.PYTHONPATH;
   const child=spawn(python,['-B','-c','import sys,runpy,os; script=sys.argv.pop(1); sys.path.insert(0,os.path.dirname(script)); runpy.run_path(script,run_name="__main__")',path.join(source,'backend/server.py'),'--port','0'],{
-    cwd:path.join(source,'backend'),env,stdio:['ignore','pipe','pipe'],windowsHide:true,detached:process.platform!=='win32'});
+    cwd:path.join(source,'backend'),env,stdio:['ignore','pipe','pipe'],detached:true});
   backend=child;
-  let ready=false;
-  const timeout=setTimeout(()=>{child.kill();reject(new Error('后台启动超时，请重新打开PaperTrail。'));},25000);
+  let ready=false,failed=false;
+  const timeout=setTimeout(()=>{failed=true;child.kill();reject(new Error('后台启动超时，请重新打开PaperTrail。'));},25000);
   readline.createInterface({input:child.stdout}).on('line',line=>{
-    try{const event=JSON.parse(line);if(event.type==='ready'&&Number.isInteger(event.port)){
+    try{const event=JSON.parse(line);if(!failed&&event.type==='ready'&&Number.isInteger(event.port)){
       ready=true;clearTimeout(timeout);backendBase='http://127.0.0.1:'+event.port;resolve();
     }}catch{/* Only the readiness event is used. */}
   });
   child.stderr.on('data',data=>log('backend: '+String(data).slice(0,8000)));
-  child.on('error',error=>{clearTimeout(timeout);reject(error);});
+  child.once('error',error=>{failed=true;clearTimeout(timeout);reject(error);});
   child.on('exit',()=>{
     clearTimeout(timeout);
+    if(backend===child){backend=null;backendBase=null;}
     if(!ready)return reject(new Error('后台未能启动，请查看应用数据目录中的日志。'));
-    if(quitting)return;
-    backendBase=null;
-    if(restartCount++<1)startBackend().then(()=>{window?.reload();popup?.reload();}).catch(error=>dialog.showErrorBox(brand.name,error.message));
-    else dialog.showErrorBox('后台已停止','请退出并重新打开PaperTrail。已保存的稿件保留在本机。');
+    if(!quitting){
+      // Dispose any remaining readers belonging to this detached backend.
+      try{process.kill(-child.pid,'SIGTERM');}catch{}
+      scheduleRestart();
+    }
   });
 });}
 async function stopBackend(){
+  clearTimeout(restartTimer);clearTimeout(resetTimer);
   closePopup();
   const child=backend;
   if(!child||child.exitCode!==null||child.signalCode!==null)return;
@@ -112,8 +137,7 @@ async function stopBackend(){
   if(child.exitCode!==null||child.signalCode!==null)return;
   await Promise.race([new Promise(resolve=>child.once('exit',resolve)),new Promise(resolve=>setTimeout(resolve,10000))]);
   if(child.exitCode===null&&child.signalCode===null){
-    if(process.platform==='win32')await new Promise(resolve=>spawn('taskkill',['/pid',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'}).once('exit',resolve));
-    else {try{process.kill(-child.pid,'SIGTERM');}catch{child.kill('SIGTERM');}}
+    try{process.kill(-child.pid,'SIGTERM');}catch{child.kill('SIGTERM');}
   }
 }
 function allowExternal(url){try{return new URL(url).protocol==='https:';}catch{return false;}}
@@ -123,7 +147,7 @@ function createWindow(){
   const size=mainSize(area);
   window=new BrowserWindow({...size,...(lastWindowBounds||{}),minWidth:320,minHeight:400,show:false,
     title:brand.name+' · Manuscripts',backgroundColor:'#f6f5f2',icon:path.join(assets,'icon.png'),
-    ...(process.platform==='darwin'?{titleBarStyle:'hiddenInset',trafficLightPosition:{x:12,y:13}}:{}),
+    titleBarStyle:'hiddenInset',trafficLightPosition:{x:12,y:13},
     webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:true}});
   bindWindowShortcuts(window,app);
   window.once('ready-to-show',()=>{window.show();syncDock();});
@@ -136,16 +160,15 @@ function createWindow(){
   return window.loadURL('papertrail://app/');
 }
 function createMenus(){
-  const applicationMenu=[{label:brand.name,submenu:[{label:'关于 '+brand.name,click:()=>action('about')},{label:'设置',accelerator:'CmdOrCtrl+,',click:()=>action('settings')},{type:'separator'},{id:'quit-app',role:'quit',label:'退出 '+brand.name,accelerator:process.platform==='darwin'?'Command+Q':'Ctrl+Q'}]},
+  const applicationMenu=[{label:brand.name,submenu:[{label:'关于 '+brand.name,click:()=>action('about')},{label:'设置',accelerator:'CmdOrCtrl+,',click:()=>action('settings')},{type:'separator'},{id:'quit-app',role:'quit',label:'退出 '+brand.name,accelerator:'Command+Q'}]},
     {label:'编辑',submenu:[{role:'undo'},{role:'redo'},{type:'separator'},{role:'cut'},{role:'copy'},{role:'paste'},{role:'selectAll'}]},
     {label:'窗口',submenu:[{role:'minimize'},{id:'show-main',label:'显示主窗口',click:showWindow},{role:'togglefullscreen'}]},
     {label:'帮助',submenu:[{label:'备份与恢复',click:()=>action('profile')},{label:'检查更新',click:()=>checkUpdates()},{label:'打开数据目录',click:()=>shell.openPath(dataPath)}]}];
-  if(process.platform==='darwin')applicationMenu[2].submenu.unshift({id:'close-window',role:'close',label:'关闭窗口',accelerator:'Command+W'});
+  applicationMenu[2].submenu.unshift({id:'close-window',role:'close',label:'关闭窗口',accelerator:'Command+W'});
   if(!app.isPackaged)applicationMenu[2].submenu.push({role:'toggleDevTools'});
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu));
-  const trayImage=process.platform==='darwin'?nativeImage.createFromPath(path.join(assets,'trayTemplate.png')):
-    nativeImage.createFromPath(path.join(assets,'icon.png')).resize({width:20,height:20});
-  if(process.platform==='darwin')trayImage.setTemplateImage(true);
+  const trayImage=nativeImage.createFromPath(path.join(assets,'trayTemplate.png'));
+  trayImage.setTemplateImage(true);
   tray=new Tray(trayImage);tray.setToolTip(brand.name);
   tray.on('click',()=>toggleTrayPopup());tray.on('right-click',()=>toggleTrayPopup());
 }
@@ -163,7 +186,7 @@ async function toggleTrayPopup(){
   const anchor=tray.getBounds(),area=screen.getDisplayNearestPoint({x:anchor.x,y:anchor.y}).workArea;
   popup=new BrowserWindow({...popupBounds(anchor,area,220),show:false,frame:false,resizable:false,movable:false,
     minimizable:false,maximizable:false,fullscreenable:false,skipTaskbar:true,alwaysOnTop:true,hasShadow:true,
-    ...(process.platform==='darwin'?{type:'panel'}:{}),title:brand.name+' · Overview',backgroundColor:'#ffffff',
+    type:'panel',title:brand.name+' · Overview',backgroundColor:'#ffffff',
     webPreferences:{preload:path.join(__dirname,'tray-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
   const current=popup;
   bindWindowShortcuts(current,app);
@@ -221,31 +244,21 @@ async function checkUpdates(){
       detail:`当前版本 ${displayVersion(app.getVersion())} · 安装包 ${(result.size/1024/1024).toFixed(1)} MiB\n下载后将校验 SHA-256，并自动重启应用。稿件和设置保留在本机。`});
     if(choice.response!==0)return {cancelled:true,version:result.version};
     const workspace=path.join(dataPath,'updates',result.version);
-    const installer=await downloadVerified(result,workspace,net.fetch,(received,total)=>app.setProgressBar(received/total));
-    app.setProgressBar(-1);
-    if(process.platform==='darwin'){
-      const targetApp=path.resolve(path.dirname(process.execPath),'../..');
-      const staged=await stageMacUpdate(result,installer,targetApp,workspace);
-      const backup=path.join(path.dirname(targetApp),`.PaperTrail-${displayVersion(app.getVersion())}-previous.app`);
-      fs.rmSync(backup,{recursive:true,force:true});
-      const helper=path.join(source,'desktop/apply-update.cjs');
-      const logPath=path.join(dataPath,'logs/update.log');
-      const marker=path.join(dataPath,'updates/pending-cleanup.json');
-      fs.mkdirSync(path.dirname(logPath),{recursive:true});
-      spawn(process.execPath,[helper,JSON.stringify({pid:process.pid,target:targetApp,stage:staged,backup,marker,workspace}),logPath],{
-        detached:true,stdio:'ignore',env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}}).unref();
-    }else{
-      const script=path.join(workspace,'apply-update.ps1');
-      fs.writeFileSync(script,`param([int]$ParentPid,[string]$Installer,[string]$InstallDir,[string]$LogPath)\nWait-Process -Id $ParentPid -ErrorAction SilentlyContinue\ntry {\n  $setup = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru\n  if ($setup.ExitCode -ne 0) { throw "Installer exited with code $($setup.ExitCode)" }\n  Remove-Item -LiteralPath $Installer -Force -ErrorAction SilentlyContinue\n  Start-Process -FilePath (Join-Path $InstallDir 'PaperTrail.exe')\n} catch { Add-Content -LiteralPath $LogPath -Value $_.Exception.Message }\n`,{mode:0o600});
-      const logPath=path.join(dataPath,'logs/update.log');
-      fs.mkdirSync(path.dirname(logPath),{recursive:true});
-      spawn('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,
-        '-ParentPid',String(process.pid),'-Installer',installer,'-InstallDir',path.dirname(process.execPath),'-LogPath',logPath],
-        {detached:true,windowsHide:true,stdio:'ignore'}).unref();
-    }
+    const installer=await downloadVerified(result,workspace,net.fetch,(received,total)=>window?.setProgressBar(received/total));
+    window?.setProgressBar(-1);
+    const targetApp=path.resolve(path.dirname(process.execPath),'../..');
+    const staged=await stageMacUpdate(result,installer,targetApp,workspace);
+    const backup=path.join(path.dirname(targetApp),`.PaperTrail-${displayVersion(app.getVersion())}-previous.app`);
+    fs.rmSync(backup,{recursive:true,force:true});
+    const helper=path.join(source,'desktop/apply-update.cjs');
+    const logPath=path.join(dataPath,'logs/update.log');
+    const marker=path.join(dataPath,'updates/pending-cleanup.json');
+    fs.mkdirSync(path.dirname(logPath),{recursive:true});
+    spawn(process.execPath,[helper,JSON.stringify({pid:process.pid,target:targetApp,stage:staged,backup,marker,workspace}),logPath],{
+      detached:true,stdio:'ignore',env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}}).unref();
     app.quit();
     return {installing:true,version:result.version};
-  }catch(error){app.setProgressBar(-1);await dialog.showMessageBox(window,{type:'warning',message:'检查或安装更新未完成',detail:error.message});return {error:error.message};}
+  }catch(error){window?.setProgressBar(-1);await dialog.showMessageBox(window,{type:'warning',message:'检查或安装更新未完成',detail:error.message});return {error:error.message};}
   finally{updateInProgress=false;}
 }
 function registerIpc(){
@@ -270,7 +283,7 @@ function registerIpc(){
 if(!singleInstance){app.quit();}else{
   app.on('second-instance',showWindow);
   app.on('activate',()=>{if(!quitting&&!mainClosing&&(!popup||popup.isDestroyed())&&window&&!window.isDestroyed())showWindow();});
-  app.on('window-all-closed',()=>{if(!backendBase||!preferences.keepRunning)app.quit();});
+  app.on('window-all-closed',()=>{if(!preferences.keepRunning)app.quit();});
   app.on('before-quit',event=>{
     if(stopped)return;
     event.preventDefault();
@@ -279,7 +292,7 @@ if(!singleInstance){app.quit();}else{
     stopBackend().finally(()=>{stopped=true;app.quit();});
   });
   app.whenReady().then(async()=>{
-    if(process.platform==='darwin')app.dock.setIcon(path.join(assets,'icon.png'));
+    app.dock.setIcon(path.join(assets,'icon.png'));
     syncDock();
     await startBackend();
     cleanupPreviousUpdate();
@@ -287,11 +300,16 @@ if(!singleInstance){app.quit();}else{
     protocol.handle('papertrail',async request=>{
       const requested=new URL(request.url);
       if(requested.hostname!=='app')return new Response('Not found',{status:404});
-      if(!backendBase)return new Response('服务正在恢复',{status:503});
+      const unavailable=()=>Response.json({error:disconnected},{status:503});
+      // A window opened from the menu bar during a restart still needs its HTML and scripts.
+      if(request.method==='GET'&&!requested.pathname.startsWith('/api/')){
+        for(let i=0;i<70&&!backendBase&&!quitting;i++)await new Promise(resolve=>setTimeout(resolve,100));
+      }
+      if(!backendBase)return unavailable();
       const headers={'X-PaperTrail-Token':token};
       for(const name of ['content-type','x-papertrail-filename'])if(request.headers.has(name))headers[name]=request.headers.get(name);
       return net.fetch(backendBase+requested.pathname+requested.search,{method:request.method,headers,
-        body:['GET','HEAD'].includes(request.method)?undefined:await request.arrayBuffer()});
+        body:['GET','HEAD'].includes(request.method)?undefined:await request.arrayBuffer()}).catch(unavailable);
     });
     registerIpc();createMenus();
     if(window&&!window.isDestroyed())window.loadURL('papertrail://app/');

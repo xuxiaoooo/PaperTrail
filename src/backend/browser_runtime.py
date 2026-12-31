@@ -3,7 +3,6 @@ import atexit
 import json
 from pathlib import Path
 import queue
-from platform_runtime import process_options
 import subprocess
 import threading
 
@@ -11,6 +10,10 @@ _workers = {}
 _site_sessions = {}
 _site_outcomes = {}
 _lock = threading.Lock()
+
+
+class ReaderDisconnected(RuntimeError):
+    """A background reader vanished before replying."""
 
 
 class ReaderWorker:
@@ -38,16 +41,19 @@ class ReaderWorker:
         self.idle_timer = timer
         timer.start()
 
-    def read(self, payload, timeout):
+    def read(self, payload, timeout, *, node=None, reader=None):
         with self.lock:
             self.cancel_idle()
             owner = (payload['login_url'], payload['username'])
             changed = self.owner is not None and self.owner != owner
-            if changed or self.process and self.process.poll() is not None:
+            # Editing a journal can change the reader while keeping the profile path.
+            command = (node or self.node, str(reader or self.reader))
+            if changed or command != (self.node, self.reader) or self.process and self.process.poll() is not None:
                 self.close()
+            self.node, self.reader = command
             if not self.process:
                 self.process = subprocess.Popen([self.node, self.reader], stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', **process_options())
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8')
                 self.output = queue.Queue()
                 stream, output = self.process.stdout, self.output
                 def drain():
@@ -59,26 +65,37 @@ class ReaderWorker:
                     finally:
                         output.put(None)
                 threading.Thread(target=drain, daemon=True).start()
-            self.owner = owner
             request = dict(payload, keep_browser=True, reset_session=changed)
-            self.process.stdin.write(json.dumps(request) + '\n')
-            self.process.stdin.flush()
             try:
+                self.process.stdin.write(json.dumps(request) + '\n')
+                self.process.stdin.flush()
                 line = self.output.get(timeout=timeout)
+            except (OSError, ValueError):
+                self._disconnected()
             except queue.Empty:
                 self.close()
                 raise subprocess.TimeoutExpired([self.node,self.reader], timeout) from None
             if not line:
-                self.close()
-                raise RuntimeError('浏览器读取未完成，请重试')
+                self._disconnected()
+            self.owner = owner
             self.release_when_idle()
             return subprocess.CompletedProcess([self.node,self.reader], 0, stdout=line, stderr='')
+
+    def _disconnected(self):
+        cancelled = self.process.stdin.closed
+        self.close()
+        if cancelled:
+            raise RuntimeError('读取已取消') from None
+        raise ReaderDisconnected('浏览器连接中断，请稍后重试') from None
 
     def close(self):
         self.cancel_idle()
         if self.process:
             if not self.process.stdin.closed:
-                self.process.stdin.close()
+                try:
+                    self.process.stdin.close()
+                except OSError:
+                    pass  # A failed flush can also fail during close.
             try:
                 self.process.wait(timeout=3)
             except subprocess.TimeoutExpired:
@@ -96,7 +113,7 @@ def read_with_browser(node, reader, payload, timeout):
     key = payload['profile_dir']
     with _lock:
         worker = _workers.setdefault(key, ReaderWorker(node, reader))
-    return worker.read(payload, timeout)
+    return worker.read(payload, timeout, node=node, reader=reader)
 
 
 def close_profile(profile_dir):
@@ -133,20 +150,27 @@ def open_site_with_browser(node, reader, payload, timeout=360):
     with _lock:
         current = _site_sessions.get(key)
         if current and current.poll() is None:
-            previous = json.loads(_site_outcomes.get(key, '{"ok":false,"code":"login_incomplete"}'))
-            previous['already_open'] = True
-            return subprocess.CompletedProcess([node, str(reader)], 0,
-                stdout=json.dumps(previous), stderr='')
+            previous = _site_outcomes.get(key, {'ok':False, 'code':'login_incomplete'})
+            # A second explicit click can reconnect a failed launch. Keep live
+            # verification windows open so users don't lose an in-progress login.
+            if previous.get('code') not in ('site_unavailable', 'browser_unavailable', 'window_closed'):
+                return subprocess.CompletedProcess([node, str(reader)], 0,
+                    stdout=json.dumps({**previous, 'already_open':True}), stderr='')
         if current:
             _site_sessions.pop(key)
             _site_outcomes.pop(key, None)
             _stop_site(current)
         process = subprocess.Popen([node, str(reader)], stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', **process_options())
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8')
         _site_sessions[key] = process
 
     output = queue.Queue(maxsize=1)
-    reader_thread = threading.Thread(target=lambda: output.put(process.stdout.readline()), daemon=True)
+    def read_reply():
+        try:
+            output.put(process.stdout.readline())
+        except (OSError, ValueError):
+            output.put(None)
+    reader_thread = threading.Thread(target=read_reply, daemon=True)
     reader_thread.start()
 
     def reap():
@@ -169,11 +193,14 @@ def open_site_with_browser(node, reader, payload, timeout=360):
         line = output.get(timeout=timeout)
         if not line:
             raise RuntimeError('投稿网站窗口未能完成登录，请重试')
+        outcome = json.loads(line)
+        if not isinstance(outcome, dict) or not isinstance(outcome.get('ok'), bool):
+            raise RuntimeError('投稿网站窗口未能完成登录，请重试')
         with _lock:
             if _site_sessions.get(key) is process:
-                _site_outcomes[key] = line
+                _site_outcomes[key] = outcome
         return subprocess.CompletedProcess([node, str(reader)], 0, stdout=line, stderr='')
-    except (OSError, queue.Empty):
+    except (OSError, ValueError, queue.Empty):
         close_profile(key)
         raise RuntimeError('投稿网站窗口未能启动，请重试') from None
     except RuntimeError:
@@ -182,11 +209,13 @@ def open_site_with_browser(node, reader, payload, timeout=360):
 
 
 def close_browsers():
-    workers = list(_workers.values())
+    with _lock:
+        workers = list(_workers.values())
     for worker in workers:
-        if worker.process and not worker.process.stdin.closed:
+        process = worker.process
+        if process and not process.stdin.closed:
             try:
-                worker.process.stdin.close()
+                process.stdin.close()
             except OSError:
                 pass
     for worker in workers:

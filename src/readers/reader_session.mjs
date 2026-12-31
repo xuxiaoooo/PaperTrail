@@ -17,5 +17,5 @@ export async function saveReaderSession(context, input) {
   // Keep session cookies when the visible verification browser closes.
   await writeFile(filename(input.profile_dir), JSON.stringify({username:input.username, login_url:input.login_url,
     cookies:await context.cookies()}), {mode:0o600});
-  if (process.platform !== 'win32') await chmod(filename(input.profile_dir),0o600);
+  await chmod(filename(input.profile_dir),0o600);
 }

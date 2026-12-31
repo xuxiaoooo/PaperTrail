@@ -1,3 +1,4 @@
+import {openPortal,portalFailure} from './portal_navigation.mjs';
 import {writeFile} from 'node:fs/promises';
 import {openReaderContext, closeReaderContext} from './reader_context.mjs';
 import {isIeeePortalUrl} from './portal_urls.mjs';
@@ -8,17 +9,17 @@ import {runReader} from './reader_worker.mjs';
 import {ieeeLoginFailure} from './ieee_response.mjs';
 import {matchesTracked} from './manuscript_identity.mjs';
 
-let context, page;
+let context;
 
 async function read(input) {
-  let stage = 'browser', emptyLoginResponse = false;
+  let page, stage = 'browser', emptyLoginResponse = false;
   const progress = {emailSubmitted:false, passwordSubmitted:false, signInOpened:false};
   try {
     if (!isIeeePortalUrl(input.login_url) || input.login_method !== 'password') throw new Error('unsupported_journal');
     if (!context) {
-      context = await openReaderContext(input, {headless:input.interactive !== true,
+      context = await openReaderContext(input, {
         chromiumSandbox:true, viewport:{width:1280,height:900}, timeout:30000});
-      context.on('close', () => {context = undefined; page = undefined;});
+      context.on('close', () => {context = undefined;});
     }
     page = context.pages()[0] || await context.newPage();
     page.setDefaultTimeout(20000);
@@ -32,7 +33,7 @@ async function read(input) {
     try {
       // A nearby repeat read can use the already authenticated dashboard.
       if (!await page.locator('.submissionsList').isVisible().catch(() => false))
-        await page.goto(input.login_url, {waitUntil:'domcontentloaded'});
+        await openPortal(page,input.login_url,input);
       const deadline = Date.now() + (input.interactive ? 240000 : 75000);
       let reloadedEmpty = false;
       while (Date.now() < deadline) {
@@ -67,14 +68,14 @@ async function read(input) {
     }
     process.stdout.write(JSON.stringify({ok:true, rows:[...found.values()]}) + '\n');
   } catch (error) {
-    let code = stage === 'browser' ? 'browser_unavailable' : stage === 'read' ? 'read_incomplete' : 'login_incomplete';
+    let code = portalFailure(error,input) || (stage === 'browser' ? 'browser_unavailable' : stage === 'read' ? 'read_incomplete' : 'login_incomplete');
     if (['unsupported_journal','credentials_rejected','ieee_login_unavailable','verification_required'].includes(error.message)) code = error.message;
-    if (page) {
+    if (page && !page.isClosed()) {
       const title = await page.title().catch(() => '');
       if (ieeeLoginFailure({title}) === 'verification_required') code = 'verification_required';
       for (const frame of page.frames()) {
         const passwords = frame.locator('input[type="password"]');
-        for (const password of await passwords.all()) if (await password.isVisible().catch(() => false)) await password.fill('').catch(() => {});
+        for (const password of await passwords.all().catch(()=>[])) if (await password.isVisible().catch(() => false)) await password.fill('').catch(() => {});
       }
       const url = new URL(page.url());
       const reason = String(error.message).split('\n')[0].replace(/https?:\/\/[^\s)]+/g, address => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {openReaderContext,closeReaderContext} from '../../src/readers/reader_context.mjs';
+import {openReaderContext,closeReaderContext,restoreSessionCookies} from '../../src/readers/reader_context.mjs';
 const root=await mkdtemp(join(tmpdir(),'papertrail-context-'));
 try {
  const modulePath=join(root,'fake-browser.mjs');
@@ -14,7 +14,7 @@ try {
  assert.equal(a.options.channel,'chrome');
  await closeReaderContext(a);
  assert.equal(b.closed,false,'Account browser lifetimes are independent');
- const reset=await openReaderContext({...input('changed-author'),reset_session:true},{headless:false});
+ const reset=await openReaderContext({...input('changed-author'),reset_session:true,interactive:true},{headless:false});
  assert.ok(reset.cookiesCleared&&reset.storageReset,'Changed account identity clears the old login');
  assert.equal(reset.options.headless,false,'Manual verification remains visible');
  const legacy=join(root,'old-session');
@@ -22,6 +22,11 @@ try {
  await writeFile(join(legacy,'session-state.json'),JSON.stringify({username:'new-author',login_url:'https://mc.manuscriptcentral.com/example',cookies:[{name:'session',value:'old-session',domain:'mc.manuscriptcentral.com',path:'/'}]}));
  const migrated=await openReaderContext({...input('new-author'),legacy_session_dir:legacy},{headless:true});
  assert.equal(migrated.addedCookies[0].value,'old-session','Existing login cookies transfer to Chrome');
+ const valid=migrated.addedCookies[0];
+ assert.equal(await restoreSessionCookies(b,[null,{...valid,expires:100},valid]),true);
+ assert.deepEqual(b.addedCookies,[valid],'An expired cookie cannot invalidate the current session');
+ assert.equal(await restoreSessionCookies({async addCookies(){throw new Error('Invalid cookie domain');}},[valid]),false);
+ await assert.rejects(restoreSessionCookies({async addCookies(){throw new Error('Target closed');}},[valid]),/Target closed/);
  await Promise.all([b,reset,migrated].map(closeReaderContext));
  console.log('PASS: per-account profiles, independent lifetime, changed identity, visible verification');
 }finally{await rm(root,{recursive:true,force:true});}

@@ -7,7 +7,8 @@ import time
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock,patch
-from browser_runtime import ReaderWorker
+import portal_sync
+from browser_runtime import ReaderWorker, ReaderDisconnected, close_profile, read_with_browser
 
 
 def child(reads=5):
@@ -19,6 +20,29 @@ def child(reads=5):
 
 
 class BrowserRuntimeTests(unittest.TestCase):
+    def test_broken_input_pipe_is_reaped_even_when_close_also_fails(self):
+        p=child(0)
+        p.stdin=Mock(closed=False)
+        p.stdin.flush.side_effect=BrokenPipeError()
+        p.stdin.close.side_effect=BrokenPipeError()
+        worker=ReaderWorker('node','reader.mjs')
+        with patch('browser_runtime.subprocess.Popen',return_value=p), self.assertRaises(ReaderDisconnected):
+            worker.read({'login_url':'https://example.test/journal','username':'fixture'},1)
+        self.assertIsNone(worker.process)
+        p.wait.assert_called_once()
+        self.assertTrue(p.stdout.closed)
+
+    def test_changing_journal_platform_uses_the_new_reader_for_the_same_profile(self):
+        request={'profile_dir':'synthetic-test-profile','login_url':'https://example.test/first','username':'fixture'}
+        self.addCleanup(close_profile,request['profile_dir'])
+        first,second=child(1),child(1)
+        with patch('browser_runtime.subprocess.Popen',side_effect=[first,second]) as start:
+            read_with_browser('node','first.mjs',request,1)
+            read_with_browser('node','next.mjs',dict(request,login_url='https://example.test/next'),1)
+            self.assertEqual(start.call_args.args[0],['node','next.mjs'])
+            self.assertTrue(first.stdin.closed)
+            self.assertTrue(json.loads(second.stdin.getvalue())['reset_session'])
+
     def test_idle_worker_exits_and_next_read_starts_a_new_process(self):
         with tempfile.TemporaryDirectory() as folder:
             script=Path(folder)/'reader.py'
@@ -64,6 +88,53 @@ class BrowserRuntimeTests(unittest.TestCase):
             self.assertTrue(first.stdin.closed)
             self.assertTrue(json.loads(second.stdin.getvalue())['reset_session'])
             worker.close()
+
+
+class ReaderRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.account={'id':'test','username':'author','has_password':True}
+        self.journal={'name':'Example','login_url':'https://mc.manuscriptcentral.com/example'}
+        self.data=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(portal_sync,'node_path',return_value='node'))
+        self.enterContext(patch.object(portal_sync,'browser_module',return_value=Path(__file__)))
+        self.enterContext(patch.object(portal_sync.credential_store,'get',return_value='synthetic'))
+        self.pause=self.enterContext(patch.object(portal_sync.time,'sleep'))
+
+    def read(self, **options):
+        return portal_sync.read_account(self.account,self.journal,[],self.data,**options)
+
+    def test_disconnected_reader_starts_fresh_and_reuses_the_time_budget(self):
+        self.addCleanup(close_profile,self.data/'browser-profiles/test-chrome')
+        first,second=child(0),child(1)
+        with patch('browser_runtime.subprocess.Popen',side_effect=[first,second]) as start, \
+                patch.object(portal_sync,'read_with_browser',wraps=read_with_browser) as reader, \
+                patch.object(portal_sync.time,'monotonic',side_effect=[0,65]):
+            self.assertEqual(self.read(),[])
+            self.assertEqual(start.call_count,2)
+            self.assertTrue(first.stdout.closed)
+            self.assertEqual(reader.call_args.args[-1],115)
+            self.assertEqual(reader.call_args.args[2]['password'],'')
+
+    def test_network_reconnect_once_then_show_the_connection_error(self):
+        unavailable=Mock(stdout='{"ok":false,"code":"site_unavailable"}')
+        with patch.object(portal_sync,'read_with_browser',return_value=unavailable) as reader:
+            with self.assertRaisesRegex(portal_sync.PortalError,'无法连接'):
+                self.read()
+            self.assertEqual(reader.call_count,2)
+        with patch.object(portal_sync.subprocess,'run',return_value=unavailable) as run:
+            with self.assertRaisesRegex(portal_sync.PortalError,'无法连接'):
+                self.read(interactive=True)
+            run.assert_called_once()
+        self.pause.assert_called_once()
+
+    def test_never_retry_bad_credentials_verification_or_malformed_results(self):
+        for result in ('{"ok":false,"code":"invalid_credentials"}','{"ok":false,"code":"verification_required"}',
+                       '{"ok":false,"code":"login_incomplete"}','{"ok":true,"rows":[{}]}','[]','{'):
+            with self.subTest(result=result), patch.object(portal_sync,'read_with_browser',return_value=Mock(stdout=result)) as reader:
+                with self.assertRaises(portal_sync.PortalError):
+                    self.read()
+                reader.assert_called_once()
+        self.pause.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()

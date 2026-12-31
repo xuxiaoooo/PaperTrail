@@ -5,11 +5,12 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {openReaderContext, closeReaderContext} from '../../src/readers/reader_context.mjs';
 import {ensureEditorialManagerLogin, installCookieHandlers} from '../../src/readers/editorial_manager_login.mjs';
+import {portalFailure} from '../../src/readers/portal_navigation.mjs';
 import {readEditorialManagerTable} from '../../src/readers/editorial_manager_rows.mjs';
 import {readerCookies, saveReaderSession} from '../../src/readers/reader_session.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const target = process.platform === 'darwin' ? 'macos-arm64' : 'windows-x64';
+const target = 'macos-arm64';
 const runtime = process.env.PAPERTRAIL_TEST_RUNTIME || path.join(root, 'build/runtime', target);
 const profile = await mkdtemp(path.join(os.tmpdir(), 'papertrail-em-login-'));
 const input = {profile_dir: profile,
@@ -120,6 +121,13 @@ try {
   assert.equal(loginPosts, 8);
   assert.equal(await page.locator('#onetrust-accept-btn-handler').isHidden(), true);
   assert.equal(await page.frameLocator('#content').getByRole('heading', {name:'Author Main Menu'}).isVisible(), true);
+  await page.close();
+  for (const interactive of [true,false]) {
+    const request={interactive,password:'synthetic-secret'};
+    await assert.rejects(ensureEditorialManagerLogin(page,request),error=>
+      portalFailure(error,request)===(interactive?'window_closed':'site_unavailable'));
+    assert.equal(request.password,'');
+  }
   console.log('EM modern header, manual-login recovery, session-only cookie restoration and credential rejection passed.');
 } finally {
   if (context) await closeReaderContext(context);

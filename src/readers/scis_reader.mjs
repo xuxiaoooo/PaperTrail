@@ -1,33 +1,30 @@
 // Application connector: only reads the signed-in author's manuscript tables.
 // Login credentials arrive on stdin and are never written to logs or files.
-import {mkdir, chmod, writeFile} from 'node:fs/promises';
+import {openPortal,portalFailure} from './portal_navigation.mjs';
+import {writeFile} from 'node:fs/promises';
 import {openReaderContext,closeReaderContext} from './reader_context.mjs';
 import {isScholarOneUrl} from './portal_urls.mjs';
 import {openAuthorDashboard,openManuscriptQueue,waitForQueueData} from './scholarone_dashboard.mjs';
 import {matchesTracked} from './manuscript_identity.mjs';
 
 import {runReader} from './reader_worker.mjs';
-let context, page, cookieHandlersReady=false;
+let context, cookieHandlersReady=false;
 async function read(input) {
 const wanted = row => input.tracked.some(paper => matchesTracked(paper,row));
-let stage = 'browser';
+let page, stage = 'browser';
 let loginMessage = '';
 
 try {
   if (!isScholarOneUrl(input.login_url)) {
     throw new Error('unsupported_journal');
   }
-  await mkdir(input.profile_dir, {recursive: true, mode: 0o700});
-  if(process.platform!=='win32') await chmod(input.profile_dir, 0o700);
   if(!context) {
     context=await openReaderContext(input, {
-    chromiumSandbox:true,
-    // ScholarOne blocks headless Chrome; background reads use a regular Chrome window.
-    headless:false,
-    viewport: {width: 1280, height: 900},
-    timeout: 30000
-  });
-    context.on('close',()=>{context=undefined;page=undefined;cookieHandlersReady=false;});
+      chromiumSandbox:true,
+      viewport: {width: 1280, height: 900},
+      timeout: 30000
+    });
+    context.on('close',()=>{context=undefined;cookieHandlersReady=false;});
   }
   page = context.pages()[0] || await context.newPage();
   page.removeAllListeners('dialog');
@@ -39,11 +36,13 @@ try {
   page.setDefaultNavigationTimeout(60000);
   const loginTimeout = input.interactive ? 120000 : 60000;
   stage = 'login';
-  await page.goto(input.login_url, {waitUntil: 'domcontentloaded'});
+  await openPortal(page,input.login_url,input);
   const rejectCookies = page.locator('#onetrust-reject-all-handler');
   if(!cookieHandlersReady) {await page.addLocatorHandler(rejectCookies,async()=>{await rejectCookies.click();});cookieHandlersReady=true;}
   const authorLink = () => page.locator('a').filter({hasText: /^\s*Author\s*$/});
+  const dashboard = () => page.locator('#authorDashboardQueue').waitFor({state:'visible', timeout:loginTimeout});
   await Promise.race([
+    dashboard(),
     page.locator('#USERID').waitFor({state: 'visible', timeout: loginTimeout}),
     authorLink().first().waitFor({state: 'visible', timeout: loginTimeout})
   ]);
@@ -54,7 +53,7 @@ try {
     input.password = '';
     await page.locator('#logInButton').click({noWaitAfter:true});
     stage = 'signed-in';
-    await authorLink().first().waitFor({state: 'visible', timeout: loginTimeout});
+    await Promise.race([dashboard(), authorLink().first().waitFor({state: 'visible', timeout: loginTimeout})]);
   }
   input.password = '';
   stage = 'author';
@@ -64,10 +63,12 @@ try {
     return;
   }
   const collected = new Map();
+  let recognized = false;
   const queues = ['Submitted Manuscripts', 'Manuscripts with Decisions', 'Manuscripts I Have Co-Authored'];
   for (const queue of queues) {
     stage = 'queue';
     if (!await openManuscriptQueue(page, queue)) continue;
+    recognized = true;
     stage = 'read';
     while (true) {
       await waitForQueueData(page);
@@ -96,11 +97,13 @@ try {
       await next.click();
     }
   }
+  if (!recognized && !await page.getByText(/no manuscripts|no records|no data available/i).count())
+    throw new Error('unrecognized_table');
   process.stdout.write(JSON.stringify({ok: true, rows: [...collected.values()]})+'\n');
 } catch (error) {
-  let code = ['login','credentials','signed-in'].includes(stage) ? 'login_incomplete' : stage === 'browser' ? 'browser_unavailable' : 'read_incomplete';
+  let code = portalFailure(error,input) || (['login','credentials','signed-in'].includes(stage) ? 'login_incomplete' : stage === 'browser' ? 'browser_unavailable' : 'read_incomplete');
   if (['unsupported_journal', 'unrecognized_table'].includes(error.message)) code = error.message;
-  if (page) {
+  if (page && !page.isClosed()) {
     if (await page.getByText(/Incorrect User ID or Password/i).first().isVisible().catch(() => false)) {
       loginMessage = 'Incorrect User ID or Password';
     }
@@ -108,9 +111,9 @@ try {
     if(/password|user.?id|username/i.test(loginMessage) && /incorrect|invalid|not match/i.test(loginMessage)) code='credentials_rejected';
     if(/locked|disabled|suspend/i.test(loginMessage)) code='account_unavailable';
     if (/请稍候|Just a moment/i.test(diagnostic.title)) code = 'verification_required';
-    await writeFile(input.profile_dir + '/last-read-error.json', JSON.stringify(diagnostic), {mode:0o600});
+    await writeFile(input.profile_dir + '/last-read-error.json', JSON.stringify(diagnostic), {mode:0o600}).catch(()=>{});
     // Hide any credentials before keeping a local failure preview for troubleshooting.
-    if (await page.locator('#PASSWORD').isVisible()) await page.locator('#PASSWORD').fill('').catch(() => {});
+    if (await page.locator('#PASSWORD').isVisible().catch(()=>false)) await page.locator('#PASSWORD').fill('').catch(() => {});
     await page.screenshot({path: input.profile_dir + '/last-read-error.png'}).catch(() => {});
   }
   process.stdout.write(JSON.stringify({ok: false, code})+'\n');

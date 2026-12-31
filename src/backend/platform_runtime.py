@@ -1,9 +1,7 @@
-"""Paths and process options supplied by the desktop launcher."""
+"""Paths supplied by the desktop launcher."""
 import os
 from pathlib import Path
 import shutil
-import subprocess
-import sys
 
 SOURCE = Path(__file__).resolve().parent.parent
 
@@ -11,18 +9,11 @@ SOURCE = Path(__file__).resolve().parent.parent
 def user_data_dir():
     if os.environ.get('PAPERTRAIL_DATA_DIR'):
         return Path(os.environ['PAPERTRAIL_DATA_DIR'])
-    if sys.platform == 'win32':
-        return Path(os.environ['LOCALAPPDATA']) / 'PaperTrail'
     return Path.home() / 'Library/Application Support/PaperTrail'
 
 
 def private_mode(path, mode):
-    if os.name != 'nt':
-        Path(path).chmod(mode)
-
-
-def process_options():
-    return {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
+    Path(path).chmod(mode)
 
 
 def node_path():

@@ -40,6 +40,11 @@ STATUSES = {'submitted': '已投稿', 'editor': '编辑处理中', 'review': '�
             'rejected': '已拒稿', 'withdrawn': '已撤稿', 'unknown': '待确认'}
 # Every tracked manuscript remains eligible for hourly status checks.
 REFRESH_STATUSES = frozenset(STATUSES)
+MANUAL_ACTION_ERRORS = frozenset({
+    'invalid_credentials', 'credentials_rejected', 'elsevier_credentials_rejected',
+    'account_unavailable', 'verification_required', 'ieee_login_unavailable',
+    'elsevier_action_required', 'orcid_authorization_required',
+})
 
 
 def connect():
@@ -116,6 +121,22 @@ def initialize():
                 con.execute(f"ALTER TABLE manuscripts ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
         if 'number_aliases' not in columns:
             con.execute("ALTER TABLE manuscripts ADD COLUMN number_aliases TEXT NOT NULL DEFAULT '[]'")
+        if 'not_in_list' not in columns:
+            con.execute('ALTER TABLE manuscripts ADD COLUMN not_in_list INTEGER NOT NULL DEFAULT 0')
+        if 'requires_action' not in {row['name'] for row in con.execute('PRAGMA table_info(account_sync)')}:
+            con.execute('ALTER TABLE account_sync ADD COLUMN requires_action INTEGER NOT NULL DEFAULT 0')
+            # Older records only had a localized message. New reads use portal error codes.
+            con.execute("""UPDATE account_sync SET requires_action=1 WHERE
+                error LIKE '网站要求人工验证%' OR error LIKE 'IEEE 登录页面未能载入%'
+                OR error LIKE '期刊网站提示用户名或密码不匹配%' OR error LIKE '%提示账号或密码不正确%'
+                OR error LIKE '期刊网站提示账号暂不可用%' OR error LIKE 'Elsevier 需要邮箱验证%'
+                OR error LIKE 'ORCID 需要确认授权%'""")
+        # Earlier versions stored a missing manuscript as a sticky account error.
+        # There is no per-paper evidence to migrate. Keep any separate date warning.
+        missing = '未找到已添加的稿件，请核对稿件号和投稿账号'
+        con.execute("UPDATE account_sync SET error='' WHERE error=?", (missing,))
+        con.execute('UPDATE account_sync SET error=substr(error,?) WHERE error LIKE ?',
+                    (len(missing) + 2, missing + '；%'))
         # Reclassify existing resubmission decisions without changing observation times.
         for row in con.execute("SELECT id,raw_status FROM manuscripts WHERE status='rejected'").fetchall():
             if portal_sync.is_reject_resubmit(row['raw_status']):
@@ -191,17 +212,18 @@ def state():
             event['new_status_label'] = status_label(event['new_status'], event['raw_status'])
         for account in result['accounts']:
             check = account_checks.get(account['id'], {})
-            account.update(last_checked_at=check.get('last_success_at'), sync_error=check.get('error', ''))
+            account.update(last_checked_at=check.get('last_success_at'), sync_error=check.get('error', ''),
+                           requires_action=bool(check.get('requires_action')))
             journal = next(j for j in result['journals'] if j['id'] == account['journal_id'])
             account['auto_read_supported'] = portal_sync.supported(journal['login_url'], account['login_method'], journal['platform'])
         # A successful retry can finish a partially completed check without re-reading other accounts.
         papers = [p for p in result['manuscripts'] if p['status'] in REFRESH_STATUSES]
         used_accounts = {p['account_id'] for p in papers}
-        if papers and all(p['last_success'] for p in papers) and not any(
+        if papers and all(p['last_success'] and not p['not_in_list'] for p in papers) and not any(
                 a['sync_error'] for a in result['accounts'] if a['id'] in used_accounts):
             complete_through = min(p['last_success'] for p in papers)
             result['last_checked_at'] = max(result['last_checked_at'] or '', complete_through)
-    result.update(token=TOKEN, keychain_ready=credential_store.ready(), version=os.environ.get('PAPERTRAIL_VERSION','1.2.4'), profile=PROFILE.state(),
+    result.update(token=TOKEN, keychain_ready=credential_store.ready(), version=os.environ.get('PAPERTRAIL_VERSION','1.2.5'), profile=PROFILE.state(),
                   auto_refresh=SCHEDULE.state(), sync_in_progress=SYNC_LOCK.locked())
     return result
 
@@ -228,6 +250,18 @@ def overview():
 
 
 def account_save(body, account_id=None):
+    # An in-flight read must not save the old login's status against a new identity.
+    if not account_id:
+        return _save_account(body, account_id)
+    if not SYNC_LOCK.acquire(blocking=False):
+        raise ValueError('正在读取或登录，请完成后再编辑账号')
+    try:
+        return _save_account(body, account_id)
+    finally:
+        SYNC_LOCK.release()
+
+
+def _save_account(body, account_id):
     username = text_field(body, 'username', True, 320)
     label = text_field(body, 'label', limit=80) or username
     password = body.get('password', '')
@@ -237,7 +271,7 @@ def account_save(body, account_id=None):
             if not old:
                 raise ValueError('找不到该账号')
             journal_id = old['journal_id']
-            if 'label' not in body:
+            if 'label' not in body and old['label'] != old['username']:
                 label = old['label']
         else:
             journal_id = text_field(body, 'journal_id')
@@ -279,14 +313,16 @@ def account_save(body, account_id=None):
         stored = save_password(identifier, password, journal_name + ' · ' + label)
         if account_id:
             changed_identity = (username != old['username'] or login_method != old['login_method'])
-            new_session = changed_identity and bool({'orcid','elsevier'} & {login_method,old['login_method']})
             con.execute('''UPDATE accounts SET username=?,label=?,has_password=?,login_method=?,
                            session_generation=?,last_authenticated_at=? WHERE id=?''',
-                        (username, label, int(stored or (old['has_password'] and not new_session)), login_method,
-                         str(uuid4()) if new_session else old['session_generation'],
-                         None if new_session else old['last_authenticated_at'], identifier))
-            if new_session:
-                con.execute("UPDATE account_sync SET last_success_at=NULL,error='' WHERE account_id=?", (identifier,))
+                        (username, label, int(stored or (old['has_password'] and not changed_identity)), login_method,
+                         str(uuid4()) if changed_identity else old['session_generation'],
+                         None if changed_identity else old['last_authenticated_at'], identifier))
+            if changed_identity:
+                con.execute("UPDATE account_sync SET last_success_at=NULL,error='',requires_action=0 WHERE account_id=?", (identifier,))
+                con.execute('UPDATE manuscripts SET not_in_list=0 WHERE account_id=?', (identifier,))
+            elif stored:
+                con.execute("UPDATE account_sync SET error='',requires_action=0 WHERE account_id=? AND requires_action=1", (identifier,))
         else:
             con.execute('''INSERT INTO accounts(id,journal_id,username,label,has_password,created_at,login_method)
                            VALUES (?,?,?,?,?,?,?)''',
@@ -315,7 +351,8 @@ def journal_save(body, journal_id):
             con.execute('UPDATE journals SET name=?,abbreviation=?,login_url=?,platform=? WHERE id=?',
                         (name,abbreviation,login_url,platform,journal_id))
             if login_url != old['login_url']:
-                con.execute("UPDATE account_sync SET error='',last_success_at=NULL WHERE account_id IN (SELECT id FROM accounts WHERE journal_id=?)", (journal_id,))
+                con.execute("UPDATE account_sync SET error='',requires_action=0,last_success_at=NULL WHERE account_id IN (SELECT id FROM accounts WHERE journal_id=?)", (journal_id,))
+                con.execute('UPDATE manuscripts SET not_in_list=0 WHERE account_id IN (SELECT id FROM accounts WHERE journal_id=?)', (journal_id,))
                 for account in con.execute('SELECT id FROM accounts WHERE journal_id=?', (journal_id,)):
                     close_account_sites(account['id'])
     finally:
@@ -341,8 +378,11 @@ def delete_records(kind, identifier):
                 account_id = account['id']
                 profiles = DATA / 'browser-profiles'
                 if profiles.is_dir():
+                    # Keep the original unsuffixed profiles and rotated UUID sessions scoped to this account.
+                    generation = r'-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
                     pattern = re.compile(re.escape(account_id) +
-                                         r'(?:-site|-(?:firefox|chrome)(?:-site)?|-(?:orcid|elsevier)-(?:firefox|chrome)(?:-[A-Za-z0-9-]+)?)?')
+                        rf'(?:(?:-(?:firefox|chrome))?(?:{generation})?(?:-site)?|'
+                        r'-(?:orcid|elsevier)-(?:firefox|chrome)(?:-[A-Za-z0-9-]+)?)')
                     for profile in profiles.iterdir():
                         if pattern.fullmatch(profile.name):
                             close_profile(profile)
@@ -366,6 +406,17 @@ def delete_records(kind, identifier):
         SYNC_LOCK.release()
 
 
+def record_read(con, identifier, attempted, error='', code='', success=None):
+    # Cancelling a visible window neither clears a pending challenge nor creates a persistent error.
+    if code == 'window_closed':
+        return
+    con.execute('''INSERT INTO account_sync(account_id,last_attempt_at,last_success_at,error,requires_action)
+        VALUES(?,?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET last_attempt_at=excluded.last_attempt_at,
+        last_success_at=COALESCE(excluded.last_success_at,account_sync.last_success_at),
+        error=excluded.error,requires_action=excluded.requires_action''',
+        (identifier, attempted, success, error, code in MANUAL_ACTION_ERRORS))
+
+
 def connect_account(body):
     """Check the selected login; a visible window handles website verification."""
     identifier = text_field(body, 'account_id', True)
@@ -384,13 +435,11 @@ def connect_account(body):
                 interactive=interactive, connect_only=True, **({'open_site':True} if open_site else {}))
         except portal_sync.PortalError as exc:
             with connect() as con:
-                con.execute('''INSERT INTO account_sync(account_id,last_attempt_at,error) VALUES(?,?,?)
-                    ON CONFLICT(account_id) DO UPDATE SET last_attempt_at=excluded.last_attempt_at,error=excluded.error''',
-                    (identifier,now(),str(exc)))
+                record_read(con, identifier, now(), str(exc), exc.code)
             raise ValueError(str(exc))
         with connect() as con:
             con.execute('UPDATE accounts SET last_authenticated_at=? WHERE id=?', (now(),identifier))
-            con.execute("UPDATE account_sync SET error='' WHERE account_id=?", (identifier,))
+            con.execute("UPDATE account_sync SET error='',requires_action=0 WHERE account_id=?", (identifier,))
         provider = 'Elsevier' if account['login_method']=='elsevier' else 'ORCID' if account['login_method']=='orcid' else journal['platform']
         if open_site:
             return {'ok':True, 'message':('投稿网站窗口已打开' if outcome.get('already_open') else
@@ -468,7 +517,7 @@ def manuscript_save(body, manuscript_id=None):
                 aliases = list(dict.fromkeys([*aliases, old['number']]))
             con.execute('''UPDATE manuscripts SET account_id=?,title=?,number=?,status=?,raw_status=?,
                         submitted_at=?,status_date=?,due_date=?,round=?,notes=?,recorded_at=?,source='manual'
-                        ,title_en=?,title_zh=?,corresponding_author=?,first_author=?,number_aliases=?
+                        ,title_en=?,title_zh=?,corresponding_author=?,first_author=?,number_aliases=?,not_in_list=0
                         WHERE id=?''', (account_id,title,number,status,raw_status,submitted,status_date,
                                         due_date,revision,notes,stamp,title_en,title_zh,corresponding_author,first_author,json.dumps(aliases),identifier))
         else:
@@ -551,8 +600,9 @@ def tracked_matches(account_id, portal_rows):
 def refresh_account(account, journal, tracked, interactive=False):
     account_id = account['id']
     checked_ids, updated = set(), 0
+    unmatched = 0
     attempted = now()
-    error = ''
+    error = code = ''
     try:
         portal_rows = portal_sync.read_account(account, journal, tracked, DATA,
             **({'interactive':True} if interactive else {}))
@@ -561,8 +611,11 @@ def refresh_account(account, journal, tracked, interactive=False):
         observations = []
         unknown_dates = 0
         for match in matches:
-            if match['status'] != 'matched':
-                error = '存在同名稿件，请补充稿件编号' if match['status'] == 'ambiguous' else '未找到已添加的稿件，请核对稿件号和投稿账号'
+            if match['status'] == 'not_found':
+                unmatched += 1
+                continue
+            if match['status'] == 'ambiguous':
+                error = '存在同名稿件，请补充稿件编号'
                 continue
             row = match['match']
             dates = []
@@ -577,6 +630,11 @@ def refresh_account(account, journal, tracked, interactive=False):
             error = '；'.join(filter(None, (error, f'{unknown_dates} 项网站日期暂未识别；可识别的稿件信息已同步')))
         stamp = now()
         with connect() as con:
+            if interactive:
+                con.execute('UPDATE accounts SET last_authenticated_at=? WHERE id=?', (stamp, account_id))
+            # Absence from the publisher's list does not change an observed decision or history.
+            con.executemany('UPDATE manuscripts SET not_in_list=? WHERE id=? AND account_id=?',
+                            ((m['status'] == 'not_found', m['manuscript_id'], account_id) for m in matches))
             for paper_id, row, submitted, status_date in observations:
                 old = con.execute('SELECT * FROM manuscripts WHERE id=? AND account_id=?', (paper_id, account_id)).fetchone()
                 if not old:
@@ -600,16 +658,13 @@ def refresh_account(account, journal, tracked, interactive=False):
                     updated += 1
                 checked_ids.add(paper_id)
     except portal_sync.PortalError as exc:
-        error = str(exc)
+        error, code = str(exc), exc.code
     except (OSError, sqlite3.IntegrityError):
+        checked_ids, updated, unmatched = set(), 0, 0
         error = '读取结果未能保存，请核对是否重复添加了同一篇论文'
     with connect() as con:
-        con.execute('''INSERT INTO account_sync(account_id,last_attempt_at,last_success_at,error)
-            VALUES(?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET
-            last_attempt_at=excluded.last_attempt_at,
-            last_success_at=COALESCE(excluded.last_success_at,account_sync.last_success_at),error=excluded.error''',
-            (account_id, attempted, now() if not error else None, error))
-    return {'checked_ids': checked_ids, 'updated': updated, 'error': error}
+        record_read(con, account_id, attempted, error, code, now() if checked_ids and not error else None)
+    return {'checked_ids': checked_ids, 'updated': updated, 'unmatched': unmatched, 'error': error}
 
 
 def refresh_journal_accounts(jobs, interactive=False):
@@ -640,14 +695,14 @@ def refresh(body, lock_held=False):
         selected = [p for p in eligible if (not identifier or p['id'] == identifier)
                     and (not account_identifier or p['account_id'] == account_identifier)]
         if not selected:
-            return {'ok': True, 'checked': 0, 'updated': 0, 'issues': [],
-                    'message': '当前没有需要刷新的稿件' if papers else '请先添加要跟踪的稿件'}
-        checked_ids, issues, updated = set(), [], 0
+            return {'ok': True, 'checked': 0, 'updated': 0, 'unmatched': 0, 'issues': [],
+                    'message': '暂无跟踪稿件' if accounts else '请先添加要跟踪的稿件'}
+        checked_ids, issues, updated, unmatched = set(), [], 0, 0
         account_ids = list(dict.fromkeys(p['account_id'] for p in selected))
         if body.get('scheduled') is True:
             with connect() as con:
                 pending = {row['account_id']: row['error'] for row in con.execute(
-                    "SELECT account_id,error FROM account_sync WHERE error LIKE '网站要求人工验证%' OR error LIKE 'IEEE 登录页面未能载入%'")}
+                    "SELECT account_id,error FROM account_sync WHERE requires_action=1 AND error<>''")}
             for account_id in account_ids:
                 if account_id in pending:
                     issues.append({'account_id': account_id, 'message': pending[account_id]})
@@ -665,6 +720,7 @@ def refresh(body, lock_held=False):
             outcome = outcomes[account_id]
             checked_ids.update(outcome['checked_ids'])
             updated += outcome['updated']
+            unmatched += outcome['unmatched']
             if outcome['error']:
                 issues.append({'account_id': account_id, 'message': outcome['error']})
         with connect() as con:
@@ -673,11 +729,13 @@ def refresh(body, lock_held=False):
             if checked_ids and checked_ids == eligible_ids and not issues:
                 con.execute('UPDATE sync_state SET last_checked_at=? WHERE id=1', (now(),))
         message = f'已从期刊系统读取 {len(checked_ids)} 篇稿件'
+        if unmatched:
+            message += f'。{unmatched} 篇暂未在网站列表中匹配，已保留本地状态'
         if issues:
             message += '。' + issues[0]['message']
         seconds = round(monotonic() - started, 1)
         message += f' · 耗时 {seconds:g} 秒'
-        return {'ok': True, 'checked': len(checked_ids), 'updated': updated, 'issues': issues,
+        return {'ok': True, 'checked': len(checked_ids), 'updated': updated, 'unmatched': unmatched, 'issues': issues,
                 'message': message, 'duration_seconds': seconds}
     finally:
         close_browsers()

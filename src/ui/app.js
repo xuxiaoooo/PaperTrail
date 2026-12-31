@@ -18,8 +18,13 @@ function toast(message) {
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),5500);
 }
 async function api(path,body) {
-  const response=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-PaperTrail-Token':live.token},body:JSON.stringify(body)});
-  const value=await response.json();if(!response.ok)throw new Error(value.error||'操作未完成');return value;
+  let response,value;
+  try{
+    response=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-PaperTrail-Token':live.token},body:JSON.stringify(body)});
+    value=await response.json();
+  }catch{throw new Error('本地服务连接中断，请稍后查看最新状态。');}
+  if(!response.ok)throw new Error(value.error||'操作未完成');
+  return value;
 }
 async function load(){live=await api('/api/state');}
 function manuscriptRows(){
@@ -44,6 +49,12 @@ function papersView(){
     <button class="button primary" data-action="${live.accounts.length?'add-paper':'add-account'}">${live.accounts.length?'添加稿件':'添加期刊账号'}</button></div>`}
     <footer class="sync-footer"><span>${live.last_checked_at?'更新 '+esc(dateText(live.last_checked_at)):'尚未刷新'}</span><span>${live.auto_refresh?.enabled?`每天 ${live.auto_refresh.times.length} 个时间点`:'自动刷新已关闭'}</span></footer>`;
 }
+function accountNotice(account){
+  const papers=live.manuscripts.filter(paper=>paper.account_id===account.id);
+  if(!papers.length)return '暂无跟踪稿件';
+  const missing=papers.filter(paper=>paper.not_in_list).length;
+  return missing?`${missing} 篇暂未在网站列表中匹配，已保留本地状态`:'';
+}
 function accountsView(){
   return `<header class="page-head"><div><h1>期刊账号</h1><p>每个账号单独登录和保存会话</p></div><button class="button primary" data-action="add-account">添加期刊账号</button></header>
     <div class="account-grid">${live.journals.map(journal=>{
@@ -51,7 +62,7 @@ function accountsView(){
       return `<section class="panel account-card"><div class="account-head"><div><h2>${esc(journal.name)}</h2><p>${esc(journal.platform)}</p></div>
       <button class="button subtle" data-action="edit-journal" data-id="${esc(journal.id)}" aria-label="编辑期刊">编辑</button></div>
       ${accounts.map(a=>`<div class="account-line"><div><strong>${esc(a.label||a.username)}</strong><small>${esc(a.username)} · ${a.has_password?'密码已保存':'未保存密码'}${a.last_authenticated_at?' · 最近验证 '+esc(dateText(a.last_authenticated_at)):''}${a.last_checked_at?' · 最近读取 '+esc(dateText(a.last_checked_at)):''}</small>
-      ${a.sync_error?`<p class="error">${esc(a.sync_error)}</p>`:''}</div><div class="account-actions">
+      ${a.sync_error?`<p class="error">${esc(a.sync_error)}${a.requires_action?' · 已暂停此账号的定时刷新':''}</p>`:`<p class="sync-note">${accountNotice(a)}</p>`}</div><div class="account-actions">
       <button class="button secondary" data-action="open-site" data-id="${esc(a.id)}" ${busy?'disabled':''}>打开投稿网站</button>
       <button class="button subtle" data-action="verify" data-id="${esc(a.id)}" ${busy?'disabled':''}>${verifying===a.id?'正在验证…':'打开验证窗口'}</button>
       <button class="button subtle" data-action="edit-account" data-id="${esc(a.id)}">管理</button></div></div>`).join('')}
@@ -108,7 +119,7 @@ function accountForm(id='',journalId=''){
       ${field('login_url','投稿网址','','url',!selected,'https://susy.mdpi.com/user/manuscripts 等投稿入口')}
       <p class="help">支持 ScholarOne、IEEE 投稿门户、Editorial Manager／Elsevier、Wiley Research Exchange 和 MDPI SuSy。</p></div>`}
     ${field('username','登录账号',account?.username||'','text',true,'邮箱或用户名')}
-    ${field('password','密码','','password',!account,account?'留空保留已保存密码':'')}
+    ${field('password','密码','','password',!account,account?'更换账号或登录方式需重新填写':'')}
     ${journal?.platform==='IEEE Research Exchange'?'<p class="help">此投稿入口使用 IEEE 账号密码，登录页面中的 IEEE 账号与 ScholarOne 期刊账号可能不同。</p>':''}
     <label class="field"><span>登录方式</span><select name="login_method">
       <option value="password" ${account?.login_method==='password'?'selected':''}>期刊账号密码</option>
@@ -127,6 +138,7 @@ function detail(id){
   $('#modal').innerHTML=`<div class="modal-head"><h2>稿件 ${esc(paper.number||'待识别')}</h2><button class="close" data-action="close" aria-label="关闭">×</button></div>
     <div class="modal-body"><p class="help">${esc(journal?.name||'')} · ${esc(account?.username||'')}</p>
     ${previousNumbers.length?`<p class="help">历史稿件号：${previousNumbers.map(esc).join('、')}</p>`:''}
+    ${paper.not_in_list?'<p class="help">最近读取的网站列表中未匹配到这篇稿件。以下为本地保留的状态和记录。</p>':''}
     <p class="detail-status">${esc(statusText(paper))}</p><p class="help">本地变化 ${paper.change_count} 次 · 最近变化：${esc(dateText(paper.last_changed_at))}</p>
     <h3>变化记录</h3>
     ${changes.length?changes.map(e=>`<div class="detail-event"><time>${esc(dateText(e.happened_at))}</time>
@@ -164,29 +176,27 @@ function settingsForm(){
       <button type="button" class="button secondary" data-action="updates">检查并安装更新</button></div>
       <p class="help">当前版本 ${esc(desktopInfo.version)}</p></div>`:''}`,'settings');
 }
-async function refresh(body={}){
-  if(busy)return;busy=true;render();toast(body.interactive?'请在验证窗口完成登录':'正在读取投稿状态…');
-  try{const result=await api('/api/refresh',body);await load();render();toast(result.message);}
-  catch(error){await load();render();toast(error.message);}
-  finally{busy=false;render();}
-}
-async function verifyAccount(id){
+async function readPortal(path,body,progress){
   if(busy)return;
-  busy=true;verifying=id;render();toast('请在验证窗口完成登录，成功后会自动关闭');
-  try{
-    const result=await api('/api/accounts/connect',{account_id:id,interactive:true});
-    await load();render();toast(result.message);
-  }catch(error){await load();render();toast(error.message);}
-  finally{busy=false;verifying='';render();}
+  busy=true;verifying=body.interactive?body.account_id:'';render();toast(progress);
+  let result,failure;
+  try{result=await api(path,body);}
+  catch(error){failure=error;}
+  // Reload even after a rejected login. Keep the first failure if the service is down.
+  try{await load();}
+  catch(error){failure??=error;}
+  finally{busy=false;verifying='';render();toast(failure?.message||result?.message);}
 }
-async function openAccountSite(id){
-  if(busy)return;
-  busy=true;render();toast('正在使用此账号打开投稿网站…');
-  try{
-    const result=await api('/api/accounts/open',{account_id:id});
-    await load();render();toast(result.message);
-  }catch(error){await load();render();toast(error.message);}
-  finally{busy=false;render();}
+function refresh(){
+  return readPortal('/api/refresh',{},'正在读取投稿状态…');
+}
+function verifyAccount(id){
+  const tracked=live.manuscripts.some(paper=>paper.account_id===id);
+  return readPortal(tracked?'/api/refresh':'/api/accounts/connect',{account_id:id,interactive:true},
+    tracked?'请在验证窗口完成登录，随后将读取此账号的稿件。':'请在验证窗口完成登录，成功后会自动关闭');
+}
+function openAccountSite(id){
+  return readPortal('/api/accounts/open',{account_id:id},'正在使用此账号打开投稿网站…');
 }
 document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-action]');if(!button)return;
@@ -271,7 +281,10 @@ document.addEventListener('submit',async event=>{
     if(['account','journal','delete-account','delete-journal'].includes(kind))view='accounts';
     else if(['paper','delete-paper'].includes(kind))view='papers';
     render();toast(result.message);
-  }catch(error){$('#form-error').textContent=error.message;submit.disabled=false;}
+  }catch(error){
+    if($('#modal').open&&form.isConnected){$('#form-error').textContent=error.message;submit.disabled=false;}
+    else toast(error.message);
+  }
 });
 async function start(){
   await load();
@@ -290,4 +303,7 @@ async function start(){
     try{const next=await api('/api/state');if(JSON.stringify(next)!==JSON.stringify(live)){live=next;render();}}catch{}
   },15000);
 }
-start().catch(()=>{$('#app').innerHTML='<div class="boot">无法连接本地服务，请重新打开PaperTrail。</div>';});
+start().catch(()=>{
+  $('#app').innerHTML='<div class="boot">暂时无法连接本地服务。<button class="button secondary">重新连接</button></div>';
+  $('.boot button').addEventListener('click',()=>location.reload());
+});

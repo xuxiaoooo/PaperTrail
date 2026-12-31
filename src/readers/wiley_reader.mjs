@@ -1,34 +1,33 @@
 // Read the author's Wiley Research Exchange dashboard without opening a submission.
-import {mkdir, chmod, writeFile} from 'node:fs/promises';
+import {openPortal,portalFailure} from './portal_navigation.mjs';
+import {writeFile} from 'node:fs/promises';
 import {openReaderContext, closeReaderContext} from './reader_context.mjs';
 import {isWileyUrl} from './portal_urls.mjs';
 import {readWileyPage} from './wiley_rows.mjs';
 import {runReader} from './reader_worker.mjs';
 import {matchesTracked} from './manuscript_identity.mjs';
 
-let context, page;
+let context;
 const tracked = (input, row) => input.tracked.some(paper => matchesTracked(paper,row));
 
 async function read(input) {
-  let stage = 'browser';
+  let page, stage = 'browser';
   let submittedPassword = false;
   try {
     if (!isWileyUrl(input.login_url) || input.login_method !== 'password')
       throw new Error('unsupported_journal');
-    await mkdir(input.profile_dir, {recursive: true, mode: 0o700});
-    if (process.platform !== 'win32') await chmod(input.profile_dir, 0o700);
     if (!context) {
       context = await openReaderContext(input, {
-        headless: input.interactive !== true, chromiumSandbox: true,
+        chromiumSandbox: true,
         viewport: {width: 1280, height: 900}, timeout: 30000
       });
-      context.on('close', () => { context = undefined; page = undefined; });
+      context.on('close', () => { context = undefined; });
     }
     page = context.pages()[0] || await context.newPage();
     page.setDefaultTimeout(12000);
     page.setDefaultNavigationTimeout(40000);
     stage = 'login';
-    await page.goto(input.login_url, {waitUntil: 'domcontentloaded'});
+    await openPortal(page,input.login_url,input);
     const cards = page.locator('[data-testid^="article-card-"]');
     const email = page.locator('#email-input, input[type="email"]').first();
     const password = page.locator('input[type="password"]').first();
@@ -86,9 +85,9 @@ async function read(input) {
     }
     process.stdout.write(JSON.stringify({ok: true, rows: [...collected.values()]}) + '\n');
   } catch (error) {
-    let code = stage === 'browser' ? 'browser_unavailable' : stage === 'read' ? 'read_incomplete' : 'login_incomplete';
+    let code = portalFailure(error,input) || (stage === 'browser' ? 'browser_unavailable' : stage === 'read' ? 'read_incomplete' : 'login_incomplete');
     if (['unsupported_journal', 'credentials_rejected'].includes(error.message)) code = error.message;
-    if (page) {
+    if (page && !page.isClosed()) {
       const title = await page.title().catch(() => '');
       if (/just a moment|请稍候/i.test(title) || await page.getByText(/verify you are human|security check|verification code|two.factor/i).first().isVisible().catch(() => false))
         code = 'verification_required';

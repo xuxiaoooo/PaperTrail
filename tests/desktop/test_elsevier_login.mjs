@@ -11,7 +11,7 @@ let phase='email';
 const page={
   url:()=> 'https://id.elsevier.com/as/authorization.oauth2',
   locator:selector=>({
-    isVisible:async()=>selector==='#bdd-email'?phase==='email':selector==='input[type="password"]'?phase==='password':false,
+    isVisible:async()=>selector==='#bdd-email'?phase==='email':selector==='input[type="password"]'?phase==='password':selector==='#bdd-elsPrimaryBtn',
     innerText:async()=>selector==='body'?'Existing account sign-in':phase==='email'?'继续':'Sign in',
     fill:async value=>operations.push([selector,value]),
     click:async()=>{operations.push([selector,'click']);phase='password';}
@@ -30,6 +30,20 @@ assert.equal(progress.passwordSubmitted,true);
 // A registration screen must remain for the user to handle.
 const registration={...page,locator:selector=>({...page.locator(selector),innerText:async()=>selector==='body'?'Create an account':'Register'})};
 await assert.rejects(()=>advanceElsevierLogin(registration,{username:'test@example.test',password:'synthetic-secret'},{}),/elsevier_action_required/);
+// Manual verification never submits an absent password or clicks an unknown action.
+await assert.rejects(()=>advanceElsevierLogin(page,{password:''},{}),/sso_login_required/);
+const manual={};
+await advanceElsevierLogin(page,{password:'',interactive:true},manual);
+assert.equal(manual.manual,true);
+for (phase of ['email','password']) {
+  const login={username:'test@example.test',password:'synthetic-secret',interactive:true};
+  const progress={};
+  await advanceElsevierLogin(registration,login,progress);
+  assert.equal(progress.manual,true);
+  assert.equal(login.password,'');
+  await advanceElsevierLogin(page,login,progress);
+}
+assert.equal(operations.length,4);
 const otherOrigin={...page,url:()=> 'https://example.test/login'};
 await advanceElsevierLogin(otherOrigin,{username:'test@example.test',password:'synthetic-secret'},{});
 assert.equal(operations.length,4);

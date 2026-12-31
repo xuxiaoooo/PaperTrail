@@ -44,12 +44,37 @@ async function waitForDock(visible){
   await page.getByRole('button',{name:'期刊账号',exact:true}).click();
   await page.getByRole('button',{name:'添加期刊账号',exact:true}).click();
   await page.getByRole('dialog').getByRole('textbox',{name:'期刊全名'}).fill('Desktop verification journal');
+  for(let attempt=0;attempt<2;attempt++){
+    const status=await page.evaluate(async()=>(await fetch('/api/shutdown',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).status);
+    // The server can exit before its HTTP response reaches Electron.
+    assert.ok([200,503].includes(status),'Shutdown HTTP '+status);
+    for(const expected of [503,200]){
+      const deadline=Date.now()+15000;
+      while(true){
+        const result=await page.evaluate(async()=>{
+          const response=await fetch('/api/state');
+          return {status:response.status,error:(await response.json()).error};
+        });
+        if(result.status===expected){
+          if(expected===503)assert.match(result.error,/连接中断/);
+          break;
+        }
+        if(Date.now()>=deadline)throw new Error('Expected backend status '+expected);
+        await new Promise(resolve=>setTimeout(resolve,50));
+      }
+    }
+  }
+  assert.equal(await page.getByRole('dialog').getByRole('textbox',{name:'期刊全名'}).inputValue(),'Desktop verification journal');
+  report.checks.push('Two backend interruptions recover without losing an unsaved account form');
   await page.getByRole('dialog').getByRole('textbox',{name:'投稿网址'}).fill('https://mc.manuscriptcentral.com/verification');
   await page.getByRole('dialog').getByRole('textbox',{name:'登录账号'}).fill('example@example.test');
   await page.getByRole('dialog').getByRole('textbox',{name:'密码'}).fill('synthetic-smoke-password');
   await page.getByRole('dialog').getByRole('button',{name:'保存'}).click();
+  await page.waitForFunction(()=>!document.querySelector('#modal[open]')||document.querySelector('#form-error')?.textContent);
+  assert.equal(await page.evaluate(()=>document.querySelector('#form-error')?.textContent||''),'');
   await page.getByRole('dialog').waitFor({state:'hidden'});
   await page.getByRole('heading',{name:'Desktop verification journal'}).waitFor();
+  await page.getByText('暂无跟踪稿件',{exact:false}).first().waitFor();
   report.checks.push('Journal URL and password account save through visible UI');
 
   await page.getByRole('button',{name:'稿件',exact:true}).click();

@@ -5,12 +5,11 @@
   <p>A lightweight manuscript tracker for macOS.<br>专注稿件进度的 macOS 菜单栏工具。</p>
   <p>
     <a href="https://github.com/xuxiaoooo/PaperTrail/releases/latest">Download for Mac / 下载 Mac 版</a> ·
-    <a href="https://github.com/xuxiaoooo/PaperTrail/releases/tag/chrome-v0.2.0">Chrome 插件版 / Chrome extension</a> ·
     <a href="#中文">中文</a> · <a href="#english">English</a>
   </p>
   <img src="https://img.shields.io/badge/macOS-14%2B-252b27" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Apple_Silicon-arm64-547b68" alt="Apple Silicon arm64">
-  <img src="https://img.shields.io/badge/Release-1.2.4-547b68" alt="Release 1.2.4">
+  <img src="https://img.shields.io/badge/Release-1.2.5-547b68" alt="Release 1.2.5">
   <img src="https://img.shields.io/badge/Data-Local-547b68" alt="Local data">
   <img src="https://img.shields.io/badge/License-PolyForm_Noncommercial-8a7654" alt="PolyForm Noncommercial license">
 </div>
@@ -31,8 +30,6 @@
 
 ## 中文
 
-当前提供 **macOS 桌面版** 和 **Chrome 插件版**。Windows 版已停止发布。
-
 ### 一眼看到稿件进度
 
 PaperTrail 把你添加的稿件集中在一个紧凑的竖向窗口中。每篇稿件只显示 **期刊名称、当前状态、稿件号和本地变化日期**。无需建立作者档案，也无需为 PaperTrail 注册云端账号。
@@ -50,11 +47,9 @@ PaperTrail 把你添加的稿件集中在一个紧凑的竖向窗口中。每篇
 
 此前一次本机开发阶段对比中，两个稿件场景的进程 RSS 总和从 **1,227.6 MB 降至 511.2 MB，约减少 58.4%**，进程数量从 **15 个降至 5 个**。这是旧版的单机样本，不代表本版或所有设备上的占用；RSS 总和也不等于实际物理内存占用。测量方法见 [资源占用记录](docs/performance/README.md)。
 
-安装包包含 Electron、Python 和读取模块，直接使用系统已安装的 **Google Chrome**，不再下载 Firefox 或 Chromium。读取期刊网站状态仍需联网。此前本机 1.2 构建的标准 Mac DMG 为 **148 MiB**，旧版 1.1 Release 约 **545 MiB**；1.2.4 的实际大小以 Release 文件为准。
+安装包包含 Electron、Python 和读取模块。查询时使用本机已安装的 **Google Chrome**，需要联网。
 
 ### 功能
-
-**独立 Chrome 插件版（0.2.0）**：桌面版继续保留。点击工具栏图标即可打开与桌面版同风格的弹窗，查看稿件、按稿件折叠的变化日志、定时刷新与本地备份；读取时优先使用已打开的列表页。安装和适配范围见 [Chrome 插件说明](chrome-extension/README.md)。
 
 - **按稿件号跟踪**：只跟踪你主动添加的稿件，保留网站提供的原始状态文字。
 - **修订稿连续追踪**：R1/R2 等稿号变化沿用原稿件和日志，并保留历史稿号。
@@ -63,7 +58,9 @@ PaperTrail 把你添加的稿件集中在一个紧凑的竖向窗口中。每篇
 - **定时刷新**：按所选时区自行设置每天的刷新时间点，初始为 08:00–24:00 每小时一次，也可手动刷新。
 - **人工验证入口**：遇到网站验证时，可打开独立账号的验证窗口完成登录。
 - **打开投稿网站并登录**：在账号卡片中点击“打开投稿网站”，PaperTrail 使用该账号已保存的密码登录，并保留 Chrome 窗口供你继续操作；验证码和双重验证仍需手动完成。
-- **统一 Chrome**：所有投稿入口使用系统 Google Chrome；ScholarOne 自动读取会打开 Chrome 窗口，因为该网站在本机拦截了无界面 Chrome。
+- **后台查询**。定时刷新、菜单栏刷新和“立即刷新”都隐藏浏览器窗口，包含 ScholarOne。遇到安全验证时，手动点击“打开验证窗口”即可在验证后读取该账号的稿件。
+- **保留账号**。移除最后一篇稿件后，账号显示“暂无跟踪稿件”，可继续用于下一次投稿。网站列表暂未匹配到稿件时会保留原状态和日志。
+- **连接恢复**。网络短暂中断时，后台在原有时限内重试一次。网站明确要求验证或拒绝密码后，自动刷新会暂停该账号。
 - **本地备份**：导出和恢复稿件、日志与设置；密码和浏览器会话不进入备份。
 - **应用更新**：显示当前版本；检查 GitHub 最新正式版，校验安装包后自动安装并重启。
 
@@ -97,15 +94,13 @@ MDPI SuSy 的入口与列表解析已接入；尚未使用真实 MDPI 账号完�
 3. 启动 PaperTrail，在“期刊账号”中添加期刊网址及账号。
 4. 添加稿件号，完成网站验证后刷新，即可开始跟踪。
 
-从 1.1 升级时需先手动安装 1.2.4；从 1.2 可在“设置与数据”中使用“检查并安装更新”。从旧版切换到 Chrome 后，个别网站可能要求重新登录。
+旧版如无法完成应用内更新，可退出 PaperTrail，打开最新 DMG，将应用拖入“应用程序”并替换旧版。账号、稿件与历史记录保留在本机。
 
 **当前发行包使用本地签名，尚未经过 Apple 公证。** macOS 首次打开可能提示开发者验证；相关机制及手动处理方式见 [Apple 官方说明](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)。Release 同时提供 SHA-256 校验文件和完整源码。
 
 数据目录：`~/Library/Application Support/PaperTrail/`。日常操作见 [使用指南](docs/使用指南.md)。
 
 ## English
-
-PaperTrail is available as a **macOS desktop app** and a **Chrome extension**. The Windows edition has been retired.
 
 ### Manuscript progress at a glance
 
@@ -124,11 +119,9 @@ Click the macOS menu bar icon to see every tracked manuscript. Refresh from the 
 
 A previous local development comparison with two tracked manuscripts recorded total process RSS falling from **1,227.6 MB to 511.2 MB, about 58.4%**, and the process count from **15 to 5**. This was a sample of an older version, not a guarantee for this release or all devices. Summed RSS is not physical memory footprint. See [resource measurements](docs/performance/README.md) for the method.
 
-The installer includes Electron, Python and the reader module. It uses the installed **Google Chrome** and does not download a second browser. Checking publisher websites still requires an internet connection. A local 1.2 standard Mac build was **148 MiB**, versus about **545 MiB** for the 1.1 Release; see the 1.2.4 Release for its actual file size.
+The installer includes Electron, Python and the reader module. It uses the installed **Google Chrome** and requires an internet connection to check submission sites.
 
 ### Features
-
-**Separate Chrome extension (0.2.0):** The desktop app remains available. Click its toolbar icon to open a popup styled like the desktop app, with per-manuscript history, schedules and local backups. It uses your regular Chrome session. See the [extension guide](chrome-extension/README.md).
 
 - **Track revisions continuously.** R1/R2 manuscript numbers keep the original manuscript and history, with earlier numbers retained.
 - **Keep a local trail.** Expand history by manuscript to see subsequent changes, counts and dates; existing publisher history is not imported.
@@ -136,7 +129,9 @@ The installer includes Electron, Python and the reader module. It uses the insta
 - **Custom refresh times.** Choose daily times in the selected timezone; the initial schedule checks hourly from 08:00 through 24:00. Manual refresh remains available.
 - **Handle verification.** Open the relevant account's verification window when the website requires it.
 - **Open a submission site signed in.** Use the button on an account card to sign in with its saved password and keep the Chrome window open for further work. Complete any CAPTCHA or two-factor check in the window.
-- **Use one browser.** Every submission system uses installed Google Chrome. ScholarOne opens a Chrome window even for scheduled reads because its security page blocked headless Chrome in local testing.
+- **Refresh quietly.** Scheduled, menu bar and manual refreshes run without a visible browser, including ScholarOne. If a site requests verification, open the verification window to sign in and read that account's manuscripts.
+- **Keep an account for later.** An empty account stays available. If a list temporarily omits a manuscript, PaperTrail keeps its status and history.
+- **Recover from interruptions.** A temporary connection failure can trigger one retry within the original deadline. Scheduled checks pause for accounts that require verification or have a rejected password.
 - **Back up locally.** Export and restore manuscripts, history and settings. Passwords and browser sessions are excluded from portable backups.
 - **Update the app.** See the installed version, check the latest stable GitHub release, verify its installer and restart after installation.
 
@@ -170,7 +165,7 @@ MDPI SuSy entry and list parsing are implemented but have not yet been validated
 3. Open PaperTrail and add a journal URL and account under **期刊账号** (Journal accounts).
 4. Add a manuscript number, complete any website verification, and refresh.
 
-To upgrade from 1.1, install 1.2.4 manually once. Version 1.2 can use **检查并安装更新** in Settings. Some sites may ask you to sign in again after switching to Chrome.
+If an older version cannot update in the app, quit PaperTrail and replace it in Applications using the latest DMG. Your accounts, manuscripts and history stay on your Mac.
 
 **The current distribution is locally signed and is not Apple-notarized.** macOS may show a developer-verification notice on first launch. See [Apple's guidance](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac) for how the system handles these apps. SHA-256 checksums and complete source are provided with the release.
 

@@ -1,5 +1,6 @@
 // Read the account's author queues. Never open submission-edit or correspondence actions.
-import {mkdir, chmod, writeFile} from 'node:fs/promises';
+import {openPortal,portalFailure} from './portal_navigation.mjs';
+import {writeFile} from 'node:fs/promises';
 import {openReaderContext,closeReaderContext} from './reader_context.mjs';
 import {isEditorialManagerUrl} from './portal_urls.mjs';
 import {readEditorialManagerTable,expandEditorialManagerPage} from './editorial_manager_rows.mjs';
@@ -8,21 +9,18 @@ import {saveReaderSession} from './reader_session.mjs';
 import {matchesTracked} from './manuscript_identity.mjs';
 
 import {runReader} from './reader_worker.mjs';
-let context, page, cookieHandlersReady=false;
+let context, cookieHandlersReady=false;
 async function read(input) {
 const wanted = row => input.tracked.some(paper => matchesTracked(paper,row));
-let stage = 'browser';
+let page, stage = 'browser';
 
 try {
   if (!isEditorialManagerUrl(input.login_url) || input.login_method !== 'password') throw new Error('unsupported_journal');
-  await mkdir(input.profile_dir, {recursive: true, mode: 0o700});
-  if(process.platform!=='win32') await chmod(input.profile_dir, 0o700);
   if(!context) {
     context=await openReaderContext(input, {
-    
-    headless: input.interactive !== true, chromiumSandbox: true, viewport: {width:1280, height:900}, timeout:30000
-  });
-    context.on('close',()=>{context=undefined;page=undefined;cookieHandlersReady=false;});
+      chromiumSandbox: true, viewport: {width:1280, height:900}, timeout:30000
+    });
+    context.on('close',()=>{context=undefined;cookieHandlersReady=false;});
   }
   page = context.pages()[0] || await context.newPage();
   page.setDefaultTimeout(20000);
@@ -32,7 +30,7 @@ try {
     cookieHandlersReady=true;
   }
   stage = 'login';
-  await page.goto(input.login_url, {waitUntil:'domcontentloaded'});
+  await openPortal(page,input.login_url,input);
   const content = () => page.frameLocator('iframe#content');
   await ensureEditorialManagerLogin(page, input, {onStage: value => {stage = value;}});
   await saveReaderSession(context, input);
@@ -74,12 +72,12 @@ try {
   }
   process.stdout.write(JSON.stringify({ok:true, rows:[...collected.values()]})+'\n');
 } catch (error) {
-  let code = stage === 'browser' ? 'browser_unavailable' : ['login','credentials','signed-in'].includes(stage) ? 'login_incomplete' : 'read_incomplete';
+  let code = portalFailure(error,input) || (stage === 'browser' ? 'browser_unavailable' : ['login','credentials','signed-in'].includes(stage) ? 'login_incomplete' : 'read_incomplete');
   if (['unsupported_journal','unrecognized_table','invalid_credentials'].includes(error.message)) code = error.message;
-  if (page) {
+  if (page && !page.isClosed()) {
     const diagnostic = {stage,error:error.name,title:await page.title().catch(()=> '')};
     if (/请稍候|Just a moment/i.test(diagnostic.title)) code = 'verification_required';
-    await writeFile(input.profile_dir+'/last-read-error.json',JSON.stringify(diagnostic),{mode:0o600});
+    await writeFile(input.profile_dir+'/last-read-error.json',JSON.stringify(diagnostic),{mode:0o600}).catch(()=>{});
     for (const frame of page.frames()) {
       const password = frame.locator('input[type="password"]');
       if (await password.isVisible().catch(()=>false)) await password.fill('').catch(()=>{});

@@ -1,7 +1,7 @@
 {
   "name": "papertrail-desktop",
   "productName": "PaperTrail",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "PaperTrail — Track every manuscript. Keep every change.",
   "author": "PaperTrail",
   "private": true,
@@ -9,7 +9,6 @@
   "scripts": {
     "start": "electron .",
     "test": "node scripts/test.cjs",
-    "test:chrome": "node --test tests/chrome/*.mjs",
     "prepare:mac": "python3 scripts/prepare_runtime.py macos-arm64",
     "package:mac": "electron-builder --config build/config/electron-builder.cjs --mac dmg --arm64 --publish never",
     "verify:package": "node scripts/audit-package.cjs",

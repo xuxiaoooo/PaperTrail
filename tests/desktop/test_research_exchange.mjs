@@ -3,7 +3,9 @@ import path from 'node:path';
 import {readResearchExchangePage} from '../../src/readers/research_exchange_rows.mjs';
 import {advanceIeeeLogin} from '../../src/readers/research_exchange_login.mjs';
 import {readerCookies as researchExchangeCookies,saveReaderSession as saveResearchExchangeSession} from '../../src/readers/reader_session.mjs';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 const {chromium}=await import('playwright-core');
 const browser=await chromium.launch({headless:true,channel:'chrome'});
@@ -62,5 +64,27 @@ try {
   const different={...input,username:'another@example.test'};
   assert.deepEqual(await researchExchangeCookies(different),[]);
   assert.equal(different.reset_session,true);
+
+  // Simulate a Chrome window disappearing during navigation and before listener cleanup.
+  const browser_module=path.join(profile_dir,'closed-browser.mjs');
+  await writeFile(browser_module,`
+    import {EventEmitter} from 'node:events';
+    export const chromium={async launchPersistentContext(){
+      const context=new EventEmitter();
+      const page=Object.assign(new EventEmitter(),{
+        setDefaultTimeout(){},setDefaultNavigationTimeout(){},isClosed:()=>true,
+        locator:()=>({isVisible:async()=>false}),
+        async goto(){context.emit('close');throw new Error('page.goto: Target page, context or browser has been closed');}
+      });
+      return Object.assign(context,{pages:()=>[page],addCookies:async()=>{}});
+    }};
+  `);
+  const reader=fileURLToPath(new URL('../../src/readers/research_exchange_reader.mjs',import.meta.url));
+  for(const interactive of [true,false]){
+    const result=spawnSync(process.execPath,[reader],{encoding:'utf8',timeout:5000,
+      input:JSON.stringify({...input,browser_module,interactive,login_method:'password'})+'\n'});
+    assert.equal(result.status,1,result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout),{ok:false,code:interactive?'window_closed':'site_unavailable'});
+  }
 } finally {await rm(profile_dir,{recursive:true,force:true});}
 console.log('IEEE dashboard, framed login and session restoration passed');
