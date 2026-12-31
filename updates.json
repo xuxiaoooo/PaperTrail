@@ -1,8 +1,8 @@
 {
   "format": "papertrail-updates-v1",
-  "version": "1.2.4",
-  "notes": "PaperTrail 1.2.4 支持 ⌘W 关闭窗口、⌘Q 退出应用，并可从卡片移除已录用稿件及其本地变化日志。",
+  "version": "1.2.5",
+  "notes": "PaperTrail 1.2.5 刷新时隐藏浏览器窗口，保留暂时没有稿件的账号，改善断线重连与人工验证。",
   "downloads": {
-    "macos-arm64": "https://github.com/xuxiaoooo/PaperTrail/releases/download/v1.2.4/PaperTrail-1.2.4-Mac.dmg"
+    "macos-arm64": "https://github.com/xuxiaoooo/PaperTrail/releases/download/v1.2.5/PaperTrail-1.2.5-Mac.dmg"
   }
 }
